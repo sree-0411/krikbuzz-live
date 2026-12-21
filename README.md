@@ -1,36 +1,109 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Krikbuzz Live
 
-## Getting Started
+A live cricket match centre: ball-by-ball scoreboard, predictions, fan chat and AI features.
+There is no video. A ball simulator drives an always-live demo match (`demo`), one ball every 3 seconds, forever.
 
-First, run the development server:
+Live: https://krikbuzz-live-production-995cfa25.up.railway.app
+
+## Status
+
+| Area | State |
+|---|---|
+| M1 Auth and roles (email + password, Google sign-in, admin promotion) | Done |
+| M2 Live feed and scorecard (sequenced balls, correct overs and run rate) | Done |
+| M3 Realtime (WebSocket fan-out, reconnect replay) | Next (the screen currently polls with `since=<last seq>`) |
+| M4 Predictions and leaderboard | Planned |
+| M5 Fan chat, rate limit, moderation | Planned |
+| M6 AI commentary and "Ask the match" | Planned |
+| M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | In progress, built with each screen |
+
+## Tech stack
+
+- **Next.js 16** (React 19, TypeScript): screens and API routes
+- **Custom Node server** (`server.ts`): runs Next.js and the ball simulator in one process (the WebSocket hub joins it next)
+- **Postgres**: users, matches, balls, predictions, chat
+- **Auth**: bcrypt (salted) passwords, JWT bearer tokens, Google Identity Services
+- **Tests**: Vitest, against a separate `krikbuzz_test` database
+
+## Run it locally
+
+You need Node 20+ and Docker.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+docker compose up -d        # local Postgres on port 5433
+cp .env.example .env        # then fill in JWT_SECRET and the admin settings
+npm install
+npm run seed                # creates the tables, the demo match and the first admin
+npm run dev                 # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The simulator starts with the server and creates the `demo` match by itself if it is missing.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Settings (`.env`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Name | What it is |
+|---|---|
+| `DATABASE_URL` | Postgres connection string |
+| `JWT_SECRET` | 32+ random characters used to sign login tokens |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | The first admin, created by `npm run seed` |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google OAuth Client ID (public, not a secret). Leave empty to hide the Google button |
 
-## Learn More
+### Scripts
 
-To learn more about Next.js, take a look at the following resources:
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start the app and simulator |
+| `npm start` | Same, in production mode (needs `npm run build` first) |
+| `npm test` | Run all tests |
+| `npm run seed` | Create tables, the demo match and the first admin (safe to repeat) |
+| `npm run migrate` | Create or update the tables only |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## API
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Errors always look like `{ "error": "message" }`.
 
-## Deploy on Vercel
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /api/health` | anyone | `{ "status": "ok" }`. Tiny on purpose, hosts ping it constantly |
+| `GET /api/ready` | anyone | Also checks the database (503 if it is unreachable) |
+| `POST /api/auth/signup` `{email,password,name}` | anyone | Always creates a `fan`. A `role` in the body is ignored |
+| `POST /api/auth/login` `{email,password}` | anyone | `{ token, user }` |
+| `POST /api/auth/google` `{credential}` | anyone | Verifies Google's signed token, returns `{ token, user }` |
+| `GET /api/auth/me` | logged in | The current user |
+| `GET /api/users`, `POST /api/users/:id/role` `{role}` | admin | Promote or demote. The last admin cannot be demoted |
+| `GET /api/matches` | anyone | Matches with a short live score |
+| `GET /api/matches/:id` | anyone | Scoreboard, recent balls and `lastSeq`: everything for the first draw |
+| `GET /api/matches/:id/balls?since=<seq>` | anyone | Every ball after `seq`, oldest first |
+| `POST /api/matches/:id/simulate` `{balls?}` | admin | Bowl 1 to 60 balls right now |
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## How it works
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Sequence numbers.** Every ball is saved with the next `seq` for its match (1, 2, 3, ...). The pair `(match, seq)` is unique in the database,
+so if two writers race, one is refused. There are never duplicates or gaps, and the number never goes backwards, even across innings.
+
+**Reconnecting.** A phone remembers the last `seq` it saw. After a network drop it asks for `balls?since=<that seq>` and gets every missed
+ball in order. The screen merges them by `seq` (`src/lib/cricket/merge.ts`), so a ball that arrives twice is kept once.
+
+**The scoreboard is derived, never stored.** Runs, wickets, overs and run rate are calculated from the stored balls
+(`src/lib/cricket/`), the same code on the server and in the browser. Overs count legal balls only: wides and no-balls add runs but are not one of the six.
+Because nothing is held in memory, a server restart loses nothing.
+
+**The demo match loops.** When a game's two innings end, the next ball starts a new game (innings 3, 4, ...) with the sequence numbers continuing.
+
+**Roles are enforced on the server.** The JWT carries the role, but admin routes re-read the role from the database,
+so a demoted admin loses power immediately even with an old token.
+
+## Project layout
+
+```
+server.ts                 starts Next.js + the simulator
+scripts/                  migrate and seed
+src/app/                  screens and API routes
+src/components/           UI pieces
+src/lib/cricket/          scorecard maths, shared by server and browser (no database code)
+src/server/auth/          passwords, tokens, roles, Google check
+src/server/matches/       match and ball queries
+src/server/simulator/     ball generator, service and the 3-second loop
+src/server/db/            connection and table definitions
+tests/                    contract and unit tests
+```
