@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { ApiClientError } from "@/lib/api";
 import { useAuth } from "./AuthProvider";
+import { GoogleButton } from "./GoogleButton";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const isSignup = mode === "signup";
-  const { user, login, signup } = useAuth();
+  const { user, login, signup, loginWithGoogle } = useAuth();
   const router = useRouter();
   const ids = { name: useId(), email: useId(), password: useId(), error: useId() };
 
@@ -38,12 +39,31 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     }
   }
 
+  async function onGoogle(credential: string) {
+    setError(null);
+    setBusy(true);
+    try {
+      await loginWithGoogle(credential);
+      router.push("/");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Google sign-in failed. Please try again.");
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="card auth-card">
       <h1>{isSignup ? "Create your account" : "Welcome back"}</h1>
       <p className="muted">
         {isSignup ? "Join the match centre to predict, chat and climb the leaderboard." : "Log in to predict and chat."}
       </p>
+
+      {/* role="alert" makes screen readers announce the message when it appears */}
+      <div id={ids.error} role="alert" className={error ? "alert" : undefined}>
+        {error}
+      </div>
+
+      <GoogleButton onCredential={onGoogle} text={isSignup ? "signup_with" : "signin_with"} />
 
       <form onSubmit={onSubmit} noValidate>
         {isSignup && (
@@ -87,11 +107,6 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               At least 8 characters.
             </small>
           )}
-        </div>
-
-        {/* role="alert" makes screen readers announce the message when it appears */}
-        <div id={ids.error} role="alert" className={error ? "alert" : undefined}>
-          {error}
         </div>
 
         <button type="submit" className="btn btn-accent btn-block" disabled={busy}>

@@ -16,6 +16,7 @@ interface AuthState {
   loading: boolean; // true until we know whether someone is logged in
   login(email: string, password: string): Promise<void>;
   signup(name: string, email: string, password: string): Promise<void>;
+  loginWithGoogle(credential: string): Promise<void>;
   logout(): void;
 }
 
@@ -83,6 +84,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       async signup(name, email, password) {
         accept(await apiFetch("/api/auth/signup", { body: { name, email, password } }));
+      },
+      async loginWithGoogle(credential) {
+        accept(await apiFetch("/api/auth/google", { body: { credential } }));
       },
       logout() {
         writeToken(null);

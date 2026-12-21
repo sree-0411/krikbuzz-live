@@ -74,6 +74,43 @@ export async function findUserById(id: string): Promise<PublicUser | null> {
   return rows[0] ? toPublic(rows[0]) : null;
 }
 
+// Google login: find the person by their Google id, or by their (Google-verified) email,
+// or create a new FAN. The role is never taken from Google.
+export async function loginWithGoogle(profile: {
+  sub: string;
+  email: string;
+  name: string;
+}): Promise<PublicUser> {
+  const pool = getPool();
+
+  const byGoogle = await pool.query<UserRow>(`SELECT ${COLUMNS} FROM users WHERE google_id = $1`, [profile.sub]);
+  if (byGoogle.rows[0]) return toPublic(byGoogle.rows[0]);
+
+  const byEmail = await pool.query<UserRow & { google_id: string | null }>(
+    `SELECT ${COLUMNS}, google_id FROM users WHERE lower(email) = lower($1)`,
+    [profile.email],
+  );
+  const existing = byEmail.rows[0];
+  if (existing) {
+    if (existing.google_id) throw new ApiError(409, "This email is linked to a different Google account");
+    // Same verified email: connect Google to the existing account.
+    await pool.query("UPDATE users SET google_id = $2 WHERE id = $1", [existing.id, profile.sub]);
+    return toPublic(existing);
+  }
+
+  try {
+    const { rows } = await pool.query<UserRow>(
+      `INSERT INTO users (name, email, google_id, role) VALUES ($1, $2, $3, 'fan') RETURNING ${COLUMNS}`,
+      [profile.name, profile.email, profile.sub],
+    );
+    return toPublic(rows[0]);
+  } catch (err) {
+    // Two sign-ins at the same moment: the other one won, so just look the person up.
+    if ((err as { code?: string }).code === "23505") return loginWithGoogle(profile);
+    throw err;
+  }
+}
+
 export async function listUsers(): Promise<PublicUser[]> {
   const { rows } = await getPool().query<UserRow>(
     `SELECT ${COLUMNS} FROM users ORDER BY created_at DESC LIMIT 200`,

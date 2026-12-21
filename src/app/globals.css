@@ -109,3 +109,5 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.google-slot { display: flex; justify-content: center; margin-top: 1rem; min-height: 44px; }

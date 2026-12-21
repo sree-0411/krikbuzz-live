@@ -8,6 +8,7 @@ export default defineConfig({
     globalSetup: ["./tests/global-setup.ts"],
     env: {
       DATABASE_URL: "postgres://krikbuzz:krikbuzz@localhost:5433/krikbuzz_test",
+      NEXT_PUBLIC_GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
       JWT_SECRET: "test-secret-test-secret-test-secret-123456",
     },
     fileParallelism: false,
