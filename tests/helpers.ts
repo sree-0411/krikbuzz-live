@@ -24,3 +24,14 @@ export function ctx(id: string) {
 export async function resetUsers() {
   await getPool().query("TRUNCATE users CASCADE");
 }
+
+export async function resetMatches() {
+  await getPool().query("TRUNCATE balls, predictions, chat_messages, matches CASCADE");
+}
+
+export async function createMatch(id: string, opts: { oversLimit?: number; looping?: boolean } = {}) {
+  await getPool().query(
+    "INSERT INTO matches (id, team_a, team_b, status, overs_limit, looping) VALUES ($1, 'India', 'Australia', 'live', $2, $3)",
+    [id, opts.oversLimit ?? 20, opts.looping ?? false],
+  );
+}

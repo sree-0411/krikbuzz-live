@@ -9,9 +9,9 @@ async function main() {
   await migrate(pool);
 
   await pool.query(
-    `INSERT INTO matches (id, team_a, team_b, status)
-     VALUES ('demo', 'India', 'Australia', 'live')
-     ON CONFLICT (id) DO NOTHING`,
+    `INSERT INTO matches (id, team_a, team_b, status, looping)
+     VALUES ('demo', 'India', 'Australia', 'live', true)
+     ON CONFLICT (id) DO UPDATE SET looping = true`,
   );
 
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();

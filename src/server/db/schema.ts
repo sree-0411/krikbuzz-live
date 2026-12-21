@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS matches (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- the demo match keeps playing new games forever; other matches stop after two innings
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS looping BOOLEAN NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS balls (
   match_id     TEXT NOT NULL REFERENCES matches(id),
   seq          INT  NOT NULL,               -- 1, 2, 3 ... per match. Used for replay.
