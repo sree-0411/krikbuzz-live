@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getPool } from "@/server/db/pool";
 import { GET as health } from "@/app/api/health/route";
+import { GET as ready } from "@/app/api/ready/route";
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as login } from "@/app/api/auth/login/route";
 import { GET as me } from "@/app/api/auth/me/route";
@@ -31,6 +32,14 @@ afterAll(async () => {
 describe("health", () => {
   it("returns ok", async () => {
     expect(await health().json()).toEqual({ status: "ok" });
+  });
+});
+
+describe("ready", () => {
+  it("reports the database is reachable", async () => {
+    const res = await ready();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "ok", database: "ok" });
   });
 });
 
