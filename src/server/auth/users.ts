@@ -74,6 +74,13 @@ export async function findUserById(id: string): Promise<PublicUser | null> {
   return rows[0] ? toPublic(rows[0]) : null;
 }
 
+export async function listUsers(): Promise<PublicUser[]> {
+  const { rows } = await getPool().query<UserRow>(
+    `SELECT ${COLUMNS} FROM users ORDER BY created_at DESC LIMIT 200`,
+  );
+  return rows.map(toPublic);
+}
+
 export async function setRole(targetId: string, role: Role): Promise<PublicUser> {
   const client = await getPool().connect();
   try {

@@ -4,6 +4,7 @@ import { GET as health } from "@/app/api/health/route";
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as login } from "@/app/api/auth/login/route";
 import { GET as me } from "@/app/api/auth/me/route";
+import { GET as listUsersRoute } from "@/app/api/users/route";
 import { POST as changeRole } from "@/app/api/users/[id]/role/route";
 import { signToken, verifyToken } from "@/server/auth/token";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
@@ -139,6 +140,17 @@ describe("roles are enforced on the server", () => {
 
     const res = await changeRole(post(`/api/users/${first.user.id}/role`, { role: "fan" }, second.token), ctx(first.user.id));
     expect(res.status).toBe(403);
+  });
+
+  it("only admins can list users", async () => {
+    const admin = await makeAdmin("admin@example.com");
+    const fan = (await register("fan@example.com")).body;
+    expect((await listUsersRoute(get("/api/users"))).status).toBe(401);
+    expect((await listUsersRoute(get("/api/users", fan.token))).status).toBe(403);
+    const res = await listUsersRoute(get("/api/users", admin.token));
+    const { users } = await res.json();
+    expect(users).toHaveLength(2);
+    expect(JSON.stringify(users)).not.toContain("password");
   });
 
   it("validates the role value and the user id", async () => {
