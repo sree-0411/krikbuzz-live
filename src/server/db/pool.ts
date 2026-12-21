@@ -9,8 +9,8 @@ export function getPool(): Pool {
   if (!globalForPool.__pgPool) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is not set");
-    // Hosted databases (Railway public URLs) need SSL, the local one does not.
-    const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+    // Public hosted URLs need SSL. Local and Railway-private addresses do not.
+    const isLocal = /localhost|127\.0\.0\.1|\.railway\.internal/.test(connectionString);
     globalForPool.__pgPool = new Pool({
       connectionString,
       ssl: isLocal ? false : { rejectUnauthorized: false },
