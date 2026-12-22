@@ -5,7 +5,9 @@ export type LiveStatus = "connecting" | "live" | "reconnecting";
 
 const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 8000;
-const POLL_MS = 3000;
+const CHECK_MS = 3000; // how often we look at the connection's health
+const SILENCE_MS = 10_000; // no ball for this long: double-check over HTTP that the line is not dead
+const CONNECT_TIMEOUT_MS = 8000; // a connection attempt that has not opened by now is abandoned
 const BURST_MS = 600; // balls arriving this soon after (re)connecting are the "missed" ones
 
 interface Options {
@@ -19,7 +21,10 @@ interface Options {
 //  - Remembers the last seq it has. Every (re)connect says "my last ball was N", and the server
 //    sends everything after N, in order, before any live ball.
 //  - If a ball ever arrives out of order (a gap), it reconnects to fill the gap instead of guessing.
-//  - While the live line is down, it also asks over plain HTTP every few seconds, as a backup.
+//  - Watchdog: a connection can die silently (a tunnel, a router that vanished) and the browser may
+//    take minutes to notice. If no ball has come for 10 seconds, it asks over plain HTTP. If that
+//    fails, or finds balls the live line never delivered, it throws the connection away and reconnects.
+//  - While the live line is down, the same check keeps asking over HTTP as a backup.
 //  - Retries wait a little longer each time, with a random bit added, so thousands of phones
 //    do not all come back at the same instant.
 export class LiveMatchConnection {
@@ -29,10 +34,12 @@ export class LiveMatchConnection {
   private attempt = 0;
   private everConnected = false;
   private blockedUntil = 0;
+  private lastActivityAt = 0;
   private burstCount = 0;
   private burstTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
-  private pollTimer?: ReturnType<typeof setInterval>;
+  private connectTimer?: ReturnType<typeof setTimeout>;
+  private checkTimer?: ReturnType<typeof setInterval>;
 
   constructor(private o: Options) {}
 
@@ -40,7 +47,7 @@ export class LiveMatchConnection {
     this.lastSeq = lastSeq;
     this.stopped = false;
     this.o.onStatus("connecting");
-    this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
+    this.checkTimer = setInterval(() => void this.check(), CHECK_MS);
     this.connect();
   }
 
@@ -48,7 +55,8 @@ export class LiveMatchConnection {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.burstTimer);
-    clearInterval(this.pollTimer);
+    clearTimeout(this.connectTimer);
+    clearInterval(this.checkTimer);
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -73,8 +81,16 @@ export class LiveMatchConnection {
     const ws = new WebSocket(url);
     this.ws = ws;
 
+    // On a dead network an attempt can hang for ages, so give up on it ourselves.
+    clearTimeout(this.connectTimer);
+    this.connectTimer = setTimeout(() => {
+      if (this.ws === ws && ws.readyState !== WebSocket.OPEN) this.abandon(ws);
+    }, CONNECT_TIMEOUT_MS);
+
     ws.onopen = () => {
+      clearTimeout(this.connectTimer);
       this.attempt = 0;
+      this.lastActivityAt = Date.now();
       const reconnect = this.everConnected;
       this.everConnected = true;
       this.burstCount = 0;
@@ -96,11 +112,13 @@ export class LiveMatchConnection {
         return;
       }
       if (ball.type !== "ball" || typeof ball.seq !== "number") return;
+      this.lastActivityAt = Date.now();
       this.receive([ball], true);
     };
 
     ws.onclose = () => {
       if (this.ws !== ws) return; // an old connection we already replaced
+      clearTimeout(this.connectTimer);
       this.ws = null;
       if (this.stopped) return;
       this.o.onStatus("reconnecting");
@@ -108,6 +126,21 @@ export class LiveMatchConnection {
     };
 
     ws.onerror = () => ws.close();
+  }
+
+  // Throw a connection away without waiting for it to say goodbye (a dead one never will).
+  private abandon(ws: WebSocket): void {
+    ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+    try {
+      ws.close();
+    } catch {
+      // already gone
+    }
+    clearTimeout(this.connectTimer);
+    if (this.ws === ws) this.ws = null;
+    if (this.stopped) return;
+    this.o.onStatus("reconnecting");
+    this.scheduleRetry();
   }
 
   private scheduleRetry(wait?: number): void {
@@ -119,33 +152,44 @@ export class LiveMatchConnection {
   }
 
   // Accepts balls only if they continue exactly from the last one we have.
-  private receive(balls: LiveBall[], viaSocket: boolean): void {
+  private receive(balls: LiveBall[], viaSocket: boolean): LiveBall[] {
     const fresh: LiveBall[] = [];
     for (const ball of balls) {
       if (ball.seq <= this.lastSeq) continue; // already have it
       if (ball.seq !== this.lastSeq + 1) {
         // A ball was skipped. Reconnect so the server fills the hole, in order.
-        if (viaSocket) this.ws?.close();
+        if (viaSocket && this.ws) this.abandon(this.ws);
         break;
       }
       this.lastSeq = ball.seq;
       fresh.push(ball);
     }
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) return fresh;
     this.burstCount += fresh.length;
     this.o.onBalls(fresh);
+    return fresh;
   }
 
-  // Backup: while the live line is down, ask for anything new over plain HTTP.
-  private async poll(): Promise<void> {
-    if (this.stopped || this.blocked || this.ws?.readyState === WebSocket.OPEN) return;
+  // Runs every few seconds. Costs nothing while balls are flowing.
+  private async check(): Promise<void> {
+    if (this.stopped || this.blocked) return;
+    const socket = this.ws;
+    const open = socket?.readyState === WebSocket.OPEN;
+    if (open && Date.now() - this.lastActivityAt < SILENCE_MS) return; // healthy
+
     try {
       const res = await fetch(`/api/matches/${encodeURIComponent(this.o.matchId)}/balls?since=${this.lastSeq}`);
-      if (!res.ok) return;
+      if (this.stopped || this.blocked) return;
+      if (!res.ok) return; // the server had a hiccup, not necessarily the connection
       const { balls } = (await res.json()) as { balls: LiveBall[] };
-      if (!this.stopped && !this.blocked) this.receive(balls, false);
+      const fresh = this.receive(balls, false);
+      if (open && this.ws === socket) {
+        if (fresh.length > 0) this.abandon(socket!); // balls existed that the live line never delivered: it is stale
+        else this.lastActivityAt = Date.now(); // genuinely quiet (between overs): look again later
+      }
     } catch {
-      // still offline: the next tick tries again
+      // Could not even reach the server. If we think we are connected, we are not.
+      if (open && this.ws === socket && !this.stopped) this.abandon(socket!);
     }
   }
 }

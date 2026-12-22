@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LiveMatchConnection, type LiveBall, type LiveStatus } from "@/lib/liveMatch";
+
+// A pretend browser WebSocket we fully control.
+class FakeSocket {
+  static OPEN = 1;
+  static instances: FakeSocket[] = [];
+  readyState = 0;
+  closed = false;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.instances.push(this);
+  }
+  // Like a real browser: after close() the "closed" event arrives a moment later.
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+    setTimeout(() => this.onclose?.(), 0);
+  }
+  // test helpers
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  ball(seq: number) {
+    this.onmessage?.({ data: JSON.stringify(mk(seq)) });
+  }
+  serverClosed() {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  get since() {
+    return Number(new URL(this.url).searchParams.get("since"));
+  }
+}
+
+const mk = (seq: number): LiveBall => ({
+  type: "ball", matchId: "demo", seq, innings: 1, over: 0, ballInOver: 1, batsman: "A", bowler: "B",
+  runs: 0, extraType: null, extraRuns: 0, isLegal: true, isWicket: false, wicketKind: null, commentary: null,
+});
+
+let received: number[];
+let statuses: LiveStatus[];
+let httpBalls: LiveBall[] | "fail" | "error500";
+let httpCalls: string[];
+let conn: LiveMatchConnection;
+
+const sockets = () => FakeSocket.instances;
+const latest = () => FakeSocket.instances[FakeSocket.instances.length - 1];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  FakeSocket.instances = [];
+  received = [];
+  statuses = [];
+  httpBalls = [];
+  httpCalls = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("location", { protocol: "https:", host: "example.test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      httpCalls.push(url);
+      if (httpBalls === "fail") throw new TypeError("network down");
+      if (httpBalls === "error500") return { ok: false, json: async () => ({}) };
+      return { ok: true, json: async () => ({ balls: httpBalls }) };
+    }),
+  );
+  conn = new LiveMatchConnection({
+    matchId: "demo",
+    onBalls: (b) => received.push(...b.map((x) => x.seq)),
+    onStatus: (s) => statuses.push(s),
+  });
+});
+afterEach(() => {
+  conn.stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+describe("normal use", () => {
+  it("connects with the last seq it has and receives balls in order", async () => {
+    conn.start(20);
+    expect(latest().url).toBe("wss://example.test/ws?matchId=demo&since=20");
+    latest().open();
+    expect(statuses.at(-1)).toBe("live");
+    latest().ball(21);
+    latest().ball(22);
+    latest().ball(22); // a repeat is ignored
+    expect(received).toEqual([21, 22]);
+  });
+
+  it("does not touch HTTP while balls keep arriving", async () => {
+    conn.start(0);
+    latest().open();
+    for (let seq = 1; seq <= 10; seq++) {
+      await advance(3000);
+      latest().ball(seq);
+    }
+    expect(httpCalls).toEqual([]);
+    expect(sockets()).toHaveLength(1);
+  });
+
+  it("reconnects after a clean close, asking from where it left off", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    latest().ball(2);
+    latest().serverClosed();
+    expect(statuses.at(-1)).toBe("reconnecting");
+    await advance(2000);
+    expect(sockets()).toHaveLength(2);
+    expect(latest().since).toBe(2);
+  });
+});
+
+describe("watchdog: a connection that died silently", () => {
+  it("finds missed balls over HTTP, delivers them, and replaces the dead connection", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    const dead = latest();
+
+    httpBalls = [mk(2), mk(3), mk(4)]; // happened while the line was dead
+    await advance(14_000); // 10 s of silence, then the next health check
+
+    expect(httpCalls.at(-1)).toContain("since=1");
+    expect(received).toEqual([1, 2, 3, 4]);
+    expect(dead.closed).toBe(true);
+    expect(statuses).toContain("reconnecting");
+    await advance(2000);
+    expect(sockets().length).toBeGreaterThan(1);
+    expect(latest().since).toBe(4);
+  });
+
+  it("reconnects when the server cannot be reached at all", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    const dead = latest();
+
+    httpBalls = "fail";
+    await advance(14_000);
+    expect(dead.closed).toBe(true);
+    expect(statuses.at(-1)).toBe("reconnecting");
+  });
+
+  it("leaves a healthy but quiet connection alone, and re-checks only every 10 seconds", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    const socket = latest();
+
+    httpBalls = []; // genuinely nothing happening (between overs)
+    await advance(14_000);
+    expect(httpCalls).toHaveLength(1);
+    expect(socket.closed).toBe(false);
+    expect(statuses.at(-1)).toBe("live");
+
+    await advance(6_000); // too soon to ask again
+    expect(httpCalls).toHaveLength(1);
+    await advance(8_000);
+    expect(httpCalls).toHaveLength(2);
+  });
+
+  it("ignores a server hiccup (HTTP 500) instead of resetting a working line", async () => {
+    conn.start(0);
+    latest().open();
+    const socket = latest();
+    httpBalls = "error500";
+    await advance(14_000);
+    expect(socket.closed).toBe(false);
+  });
+});
+
+describe("a connection attempt that never finishes", () => {
+  it("is abandoned after 8 seconds and tried again", async () => {
+    conn.start(5);
+    const first = latest();
+    expect(first.readyState).toBe(0); // still connecting, never opens
+    await advance(8_500);
+    expect(first.closed).toBe(true);
+    await advance(2000);
+    expect(sockets().length).toBeGreaterThan(1);
+    expect(latest().since).toBe(5);
+  });
+
+  it("while offline, the HTTP check still brings in balls", async () => {
+    conn.start(5);
+    httpBalls = [mk(6), mk(7)];
+    await advance(3_500);
+    expect(received).toEqual([6, 7]);
+  });
+});
+
+describe("out-of-order balls", () => {
+  it("never accepts a ball that skips a number: reconnects to fill the hole", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    const first = latest();
+    latest().ball(3); // ball 2 never arrived
+    expect(received).toEqual([1]);
+    expect(first.closed).toBe(true);
+    await advance(2000);
+    expect(latest().since).toBe(1); // asks again from 1, so the server sends 2, 3, ...
+  });
+});
+
+describe("the demo network drop", () => {
+  it("ignores everything while cut, then reconnects from the last ball it had", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    const before = sockets().length;
+
+    conn.dropFor(10_000);
+    await advance(5_000);
+    expect(sockets().length).toBe(before); // no reconnect attempts during the cut
+    httpBalls = [mk(2)];
+    await advance(3_000);
+    expect(received).toEqual([1]); // HTTP backup is also blocked
+
+    await advance(4_000); // the cut is over
+    expect(sockets().length).toBe(before + 1);
+    expect(latest().since).toBe(1);
+  });
+});

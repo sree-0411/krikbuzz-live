@@ -96,7 +96,11 @@ sent right after, skipping any already sent. If the hub ever sees a skipped numb
 The phone does the same check, and reconnects if a ball arrives out of order. Retries back off (1s, 2s, 4s, up to 8s) with a random
 extra, so thousands of phones do not return at the same instant. While the live line is down the screen also asks over plain HTTP as a backup.
 
-**Slow or silent phones.** The hub pings every 30 seconds and drops connections that do not answer. A phone that falls more than
+**Silent failures on the phone.** A connection can die without any goodbye (a tunnel, a vanished router) and a browser may take minutes
+to notice. If no ball has arrived for 10 seconds, the phone asks over plain HTTP. If that fails, or finds balls the live line never delivered,
+it throws the connection away and reconnects from its last `seq`. A connection attempt that has not opened in 8 seconds is abandoned and retried.
+
+**Slow or silent phones (server side).** The hub pings every 30 seconds and drops connections that do not answer. A phone that falls more than
 1 MB behind is dropped too; it reconnects and replays, rather than slowing everyone else down.
 
 **The scoreboard is derived, never stored.** Runs, wickets, overs and run rate are calculated from the stored balls
