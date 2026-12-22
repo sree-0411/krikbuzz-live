@@ -1,5 +1,6 @@
 import { getPool } from "../db/pool";
 import type { Ball, ExtraType, MatchInfo } from "@/lib/cricket/types";
+import { templateCommentary } from "@/lib/commentary";
 
 export interface MatchRow extends MatchInfo {
   status: "upcoming" | "live" | "completed";
@@ -41,7 +42,15 @@ const toMatch = (r: MatchDbRow): MatchRow => ({
   looping: r.looping,
 });
 
+// A ball saved before commentary existed (or without a line) gets its built-in line worked out from its own row,
+// so every ball the API shows has one. The AI's nicer line, when there is one, is stored and wins.
 export const toBall = (r: BallDbRow): Ball => ({
+  commentary:
+    r.commentary ??
+    templateCommentary({
+      innings: r.innings, over: r.over, ballInOver: r.ball_in_over, batsman: r.batsman, bowler: r.bowler, runs: r.runs,
+      extraType: r.extra_type, extraRuns: r.extra_runs, isWicket: r.is_wicket, wicketKind: r.wicket_kind,
+    }),
   seq: r.seq,
   innings: r.innings,
   over: r.over,
@@ -54,7 +63,6 @@ export const toBall = (r: BallDbRow): Ball => ({
   isLegal: r.is_legal,
   isWicket: r.is_wicket,
   wicketKind: r.wicket_kind,
-  commentary: r.commentary,
 });
 
 // The shape sent to phones, both from the API and (soon) over the WebSocket.
@@ -109,16 +117,16 @@ export async function lastSeq(matchId: string): Promise<number> {
 // Returns null when that happens.
 export async function insertBall(
   matchId: string,
-  b: Omit<Ball, "seq" | "commentary">,
+  b: Omit<Ball, "seq" | "commentary"> & { commentary?: string | null },
 ): Promise<Ball | null> {
   try {
     const { rows } = await getPool().query<BallDbRow>(
       `INSERT INTO balls (match_id, seq, innings, over, ball_in_over, batsman, bowler, runs,
-                          extra_type, extra_runs, is_legal, is_wicket, wicket_kind)
-       SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+                          extra_type, extra_runs, is_legal, is_wicket, wicket_kind, commentary)
+       SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
        FROM balls WHERE match_id = $1
        RETURNING *`,
-      [matchId, b.innings, b.over, b.ballInOver, b.batsman, b.bowler, b.runs, b.extraType, b.extraRuns, b.isLegal, b.isWicket, b.wicketKind],
+      [matchId, b.innings, b.over, b.ballInOver, b.batsman, b.bowler, b.runs, b.extraType, b.extraRuns, b.isLegal, b.isWicket, b.wicketKind, b.commentary ?? null],
     );
     return toBall(rows[0]);
   } catch (err) {

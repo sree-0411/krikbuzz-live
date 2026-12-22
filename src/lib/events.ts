@@ -22,4 +22,6 @@ export interface LeaderboardEntry {
 
 export type ChatEvent = { type: "chat" } & ChatMessage;
 export type LeaderboardEvent = { type: "leaderboard"; matchId: string; leaderboard: LeaderboardEntry[] };
-export type LiveEvent = ChatEvent | LeaderboardEvent;
+// The AI's nicer line for a ball that already went out with its built-in line.
+export type CommentaryEvent = { type: "commentary"; matchId: string; seq: number; commentary: string };
+export type LiveEvent = ChatEvent | LeaderboardEvent | CommentaryEvent;
