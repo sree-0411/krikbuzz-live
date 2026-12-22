@@ -13,8 +13,9 @@ Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 | M2 Live feed and scorecard (sequenced balls, correct overs and run rate) | Done |
 | M3 Realtime (WebSocket fan-out, reconnect replay) | Done |
 | M4 Predictions and leaderboard | Done |
-| M5 Fan chat, rate limit, moderation | Done with a word-list moderation layer. The AI model layers come next |
-| M6 AI commentary and "Ask the match" | Planned |
+| M5 Fan chat, rate limit, moderation | Done: word list, a pre-trained toxicity model, and an optional language model for borderline messages |
+| M6 AI commentary and "Ask the match" | Done: built-in commentary on every ball, optional AI upgrade; answers computed from the stored balls |
+| G2 Innings summary with 3 highlights | Done |
 | M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | In progress, built with each screen |
 
 ## Tech stack
@@ -47,6 +48,9 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `JWT_SECRET` | 32+ random characters used to sign login tokens |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | The first admin, created by `npm run seed` |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google OAuth Client ID (public, not a secret). Leave empty to hide the Google button |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | Optional. Without them the app still works fully, using built-in commentary and answers. With one, notable balls get a nicer commentary line, borderline chat messages get a second opinion, rephrased questions are understood and the innings recap is written by the model |
+| `GEMINI_MODEL`, `GROQ_MODEL`, `LLM_PROVIDER`, `LLM_MAX_PER_MIN` | Optional tuning: model names, which provider goes first, and the cap on model calls per minute (default 10) |
+| `MODEL_CACHE_DIR`, `DISABLE_TOXICITY_MODEL` | Optional: where the toxicity model files are kept (default `.models/`), or `1` to skip loading it |
 
 ### Scripts
 
@@ -56,6 +60,8 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `npm start` | Same, in production mode (needs `npm run build` first) |
 | `npm test` | Run all tests |
 | `npm run seed` | Create tables, the demo match and the first admin (safe to repeat) |
+| `npm run models` | Download the toxicity model (also done by `npm run build`; never fails the build) |
+| `RUN_MODEL_TESTS=1 npm test` | Also run the tests that use the real toxicity model (needs the download) |
 | `npm run migrate` | Create or update the tables only |
 
 ## API
@@ -80,13 +86,15 @@ Errors always look like `{ "error": "message" }`.
 | `GET /api/matches/:id/leaderboard?limit=` | anyone | `{ leaderboard: [{ rank, userId, name, points, scored, predictions }] }`, names only, no emails |
 | `POST /api/matches/:id/chat` `{text}` | logged in | 201 `{ message }`. 429 past 5 messages per 10 s (with `Retry-After`), 422 if abusive, 400 if empty or over 500 characters |
 | `GET /api/matches/:id/chat?limit=` | anyone | The latest messages, oldest first |
+| `POST /api/matches/:id/ask` `{question}` | anyone | `{ answer, intent, answered }`. 200 even when it cannot answer (`answered: false`, "I can't answer that..."). 429 past 20 questions a minute |
+| `GET /api/matches/:id/summary?innings=` | anyone | Recap of a finished innings: `{ summary: { team, runs, wickets, overs, result, highlights: [3 lines], text, source } }`. Without `innings`, the latest finished one. 404 if none, 409 if still being played |
 
 ### WebSocket
 
 `ws://<host>/ws?matchId=<id>&since=<seq>` (use `wss://` on https). `since` is the last ball the fan already has (default 0).
 Balls are JSON: `{ "type": "ball", "seq": 42, "matchId": "demo", ... }`, with `seq` always increasing by exactly 1.
 Two other message types share the line, and they carry no `seq`, so a client that only wants balls can skip anything whose `type` is not `"ball"`:
-`{ "type": "chat", "id", "name", "text", "createdAt", ... }` when someone posts, and `{ "type": "leaderboard", "leaderboard": [top 10] }` when an over has been scored.
+`{ "type": "chat", "id", "name", "text", "createdAt", ... }` when someone posts, `{ "type": "leaderboard", "leaderboard": [top 10] }` when an over has been scored, and `{ "type": "commentary", "seq", "commentary" }` when the AI has improved the line of a ball that went out a moment ago.
 Bad requests are refused before connecting: 400 (bad `matchId` or `since`), 404 (unknown match).
 
 ## How it works
@@ -120,6 +128,22 @@ The leaderboard is just the sum of points per fan, and a fresh top 10 is pushed 
 The rate limiter (`src/server/chat/rateLimit.ts`) remembers each fan's last allowed messages and refuses a 6th within 10 seconds. It sits behind a small interface so a shared store (Redis) can replace the in-memory one when the app runs on several servers.
 Moderation (`src/server/chat/moderation.ts`) runs a list of layers and stops at the first that objects; today there is one layer, a word list that understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck`, and that only blocks mild insults ("idiot") when aimed at someone ("you idiot").
 A refused message is never saved or shown to anyone.
+Three layers run in order and the first to object wins: the word list, then a small pre-trained toxicity model (MiniLM, about 23 MB, a few milliseconds a message, loaded in the background by the server),
+then, only for messages the model finds borderline, a hosted language model. Every layer after the first fails open (model still loading, too slow, no API key, quota used up), so a problem with the AI can never stop the chat; the word list always protects it.
+The word list catches what the model misses (Hinglish abuse, for example) and the model catches what the word list misses (insults with no listed word).
+
+**Commentary.** Every ball is saved with a built-in line written from that ball's own row (`src/lib/commentary.ts`), so the line is there the instant the ball goes out and the live feed never waits for an AI.
+For notable balls (wickets, boundaries, the last ball of an over) a language model is then asked, in the background, for a nicer line. It is shown only if it passes checks: one line, no numbers at all, and no contradiction of the ball
+(it cannot call a dot ball a six, or announce a wicket that did not happen). If it does, the new line is saved and pushed to everyone as a `commentary` message. Only notable balls are sent to the model, and a per-minute budget plus a circuit breaker
+(`src/server/ai/llm.ts`) protect a free quota, because the demo match never stops. Gemini is tried first and Groq is the backup.
+
+**Ask the match: how the AI is stopped from inventing stats.** The answer is never written by an AI. The question is sorted into one of a fixed list of kinds (score, top scorer, wickets, run rate, last over, ...) by keyword rules.
+The facts for that kind are worked out from the stored balls (`src/lib/cricket/stats.ts`) and put into a sentence template, so every number comes from the database. If the rules cannot place a rephrased question, a model may pick the kind from the same fixed list;
+its reply is checked against the list and against the real player names, and it only chooses WHICH facts to look up, never what they are. Questions about the future ("who will win?"), about things outside the data, or about somebody who is not in this match
+get "I can't answer that" instead of a guess; a question about an absent player is not answered with the team score.
+
+**Innings summary.** The three highlights (top batter, best bowler, most expensive over, with fallbacks) and the score line are computed from the balls. A model may turn them into a short paragraph,
+but only from that text, and the paragraph is thrown away if it contains any number that is not in the facts. Finished innings never change, so each summary is made once and remembered.
 
 **The scoreboard is derived, never stored.** Runs, wickets, overs and run rate are calculated from the stored balls
 (`src/lib/cricket/`), the same code on the server and in the browser. Overs count legal balls only: wides and no-balls add runs but are not one of the six.
@@ -144,6 +168,8 @@ src/server/simulator/     ball generator, service and the 3-second loop
 src/server/realtime/      WebSocket hub and the "ball was saved" announcement
 src/server/predictions/   saving guesses, scoring overs, the leaderboard
 src/server/chat/          rate limiter, moderation layers, chat messages
+src/server/ai/            language-model client, toxicity model, commentary, ask the match, summaries
+src/lib/commentary.ts     the built-in commentary line for a ball
 src/lib/predictions.ts    prediction rules (buckets, points, which over is open)
 src/lib/liveMatch.ts      the phone side: connect, catch up, retry
 src/server/db/            connection and table definitions

@@ -7,10 +7,12 @@ import { mergeBalls } from "@/lib/cricket/merge";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
+import { AskBox } from "./AskBox";
 import { ChatPanel } from "./ChatPanel";
 import { LeaderboardPanel } from "./LeaderboardPanel";
 import { PredictionsPanel } from "./PredictionsPanel";
 import { SimulatePanel } from "./SimulatePanel";
+import { SummaryPanel } from "./SummaryPanel";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
 type MatchMeta = MatchInfo & { status: string };
@@ -60,7 +62,12 @@ export function MatchCentre({ id }: { id: string }) {
           onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
           onEvent: (event) => {
             if (event.type === "chat") setChat((list) => mergeChat(list ?? [], [event]));
-            else {
+            else if (event.type === "commentary") {
+              // the AI's nicer line for a ball we already show
+              setData((d) =>
+                d ? { ...d, balls: d.balls.map((b) => (b.seq === event.seq ? { ...b, commentary: event.commentary } : b)) } : d,
+              );
+            } else {
               setLeaderboard(event.leaderboard);
               setBoardVersion((v) => v + 1); // the fan's own guesses get their points
             }
@@ -277,6 +284,9 @@ export function MatchCentre({ id }: { id: string }) {
           </ul>
         )}
       </section>
+
+      <SummaryPanel matchId={match.id} refreshKey={`${sb.innings}:${sb.finished}`} />
+      <AskBox matchId={match.id} />
 
       <ChatPanel
         matchId={match.id}

@@ -181,3 +181,14 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .chat-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .chat-form { display: flex; gap: 0.5rem; }
 .chat-form input { flex: 1; min-width: 0; }
+
+/* ask the match, summary */
+.examples { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
+.examples .btn { min-height: 36px; padding: 0.3rem 0.7rem; font-weight: 600; }
+.replies { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.replies li { padding: 0.6rem 0; border-top: 1px solid var(--border); }
+.replies li:first-child { border-top: 0; }
+.replies .q { margin: 0; font-weight: 700; }
+.replies .a { margin: 0.15rem 0 0; }
+.highlights { margin: 0.5rem 0; padding-left: 1.2rem; }
+.highlights li { margin: 0.25rem 0; }
