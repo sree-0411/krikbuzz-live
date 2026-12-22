@@ -8,12 +8,13 @@ const RETRY_MAX_MS = 8000;
 const CHECK_MS = 3000; // how often we look at the connection's health
 const SILENCE_MS = 10_000; // no ball for this long: double-check over HTTP that the line is not dead
 const CONNECT_TIMEOUT_MS = 8000; // a connection attempt that has not opened by now is abandoned
-const BURST_MS = 600; // balls arriving this soon after (re)connecting are the "missed" ones
+const FIRST_BALL_WAIT_MS = 1500; // after reconnecting, how long we wait for the replay to start
+const QUIET_MS = 800; // the replay is over once no ball has arrived for this long
 
 interface Options {
   matchId: string;
   onBalls: (balls: LiveBall[]) => void;
-  // `caughtUp` is how many missed balls were filled in right after a reconnect
+  // `caughtUp` is how many balls were missed during an outage, reported once things settle
   onStatus: (status: LiveStatus, caughtUp?: number) => void;
 }
 
@@ -35,8 +36,8 @@ export class LiveMatchConnection {
   private everConnected = false;
   private blockedUntil = 0;
   private lastActivityAt = 0;
-  private burstCount = 0;
-  private burstTimer?: ReturnType<typeof setTimeout>;
+  private seqAtOutage: number | null = null; // the last ball we had when the connection was lost
+  private reportTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private connectTimer?: ReturnType<typeof setTimeout>;
   private checkTimer?: ReturnType<typeof setInterval>;
@@ -54,7 +55,7 @@ export class LiveMatchConnection {
   stop(): void {
     this.stopped = true;
     clearTimeout(this.retryTimer);
-    clearTimeout(this.burstTimer);
+    clearTimeout(this.reportTimer);
     clearTimeout(this.connectTimer);
     clearInterval(this.checkTimer);
     const ws = this.ws;
@@ -91,16 +92,10 @@ export class LiveMatchConnection {
       clearTimeout(this.connectTimer);
       this.attempt = 0;
       this.lastActivityAt = Date.now();
-      const reconnect = this.everConnected;
       this.everConnected = true;
-      this.burstCount = 0;
       this.o.onStatus("live");
-      clearTimeout(this.burstTimer);
-      if (reconnect) {
-        this.burstTimer = setTimeout(() => {
-          if (this.burstCount > 0) this.o.onStatus("live", this.burstCount);
-        }, BURST_MS);
-      }
+      // Coming back from an outage: once the replay has settled, report how many balls were missed.
+      if (this.seqAtOutage !== null) this.armReport(FIRST_BALL_WAIT_MS);
     };
 
     ws.onmessage = (event) => {
@@ -121,6 +116,7 @@ export class LiveMatchConnection {
       clearTimeout(this.connectTimer);
       this.ws = null;
       if (this.stopped) return;
+      this.markOutage();
       this.o.onStatus("reconnecting");
       this.scheduleRetry();
     };
@@ -139,8 +135,28 @@ export class LiveMatchConnection {
     clearTimeout(this.connectTimer);
     if (this.ws === ws) this.ws = null;
     if (this.stopped) return;
+    this.markOutage();
     this.o.onStatus("reconnecting");
     this.scheduleRetry();
+  }
+
+  // Remember where we were when the line went down (only the first time in a row).
+  private markOutage(): void {
+    clearTimeout(this.reportTimer);
+    if (this.seqAtOutage === null) this.seqAtOutage = this.lastSeq;
+  }
+
+  // After the replay has gone quiet, say how many balls we missed in total. That counts balls
+  // filled in by the HTTP backup while offline AND balls replayed by the server on reconnect.
+  private armReport(wait: number): void {
+    clearTimeout(this.reportTimer);
+    this.reportTimer = setTimeout(() => {
+      const from = this.seqAtOutage;
+      this.seqAtOutage = null;
+      if (from === null) return;
+      const missed = this.lastSeq - from;
+      if (missed > 0) this.o.onStatus("live", missed);
+    }, wait);
   }
 
   private scheduleRetry(wait?: number): void {
@@ -165,7 +181,7 @@ export class LiveMatchConnection {
       fresh.push(ball);
     }
     if (fresh.length === 0) return fresh;
-    this.burstCount += fresh.length;
+    if (this.seqAtOutage !== null && this.ws?.readyState === WebSocket.OPEN) this.armReport(QUIET_MS);
     this.o.onBalls(fresh);
     return fresh;
   }

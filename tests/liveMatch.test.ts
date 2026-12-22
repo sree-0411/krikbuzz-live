@@ -44,6 +44,7 @@ const mk = (seq: number): LiveBall => ({
 
 let received: number[];
 let statuses: LiveStatus[];
+let caught: number[]; // each "you missed N balls" report
 let httpBalls: LiveBall[] | "fail" | "error500";
 let httpCalls: string[];
 let conn: LiveMatchConnection;
@@ -57,6 +58,7 @@ beforeEach(() => {
   FakeSocket.instances = [];
   received = [];
   statuses = [];
+  caught = [];
   httpBalls = [];
   httpCalls = [];
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -73,7 +75,10 @@ beforeEach(() => {
   conn = new LiveMatchConnection({
     matchId: "demo",
     onBalls: (b) => received.push(...b.map((x) => x.seq)),
-    onStatus: (s) => statuses.push(s),
+    onStatus: (s, n) => {
+      statuses.push(s);
+      if (n !== undefined) caught.push(n);
+    },
   });
 });
 afterEach(() => {
@@ -230,5 +235,71 @@ describe("the demo network drop", () => {
     await advance(4_000); // the cut is over
     expect(sockets().length).toBe(before + 1);
     expect(latest().since).toBe(1);
+  });
+});
+
+describe("the missed-balls count", () => {
+  it("counts every ball missed: those filled in by the HTTP backup AND those replayed on reconnect", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    latest().serverClosed(); // outage begins after ball 1
+
+    await advance(1_600); // the first retry is made, but the network is still dead so it stays "connecting"
+    const retry = latest();
+    expect(retry.since).toBe(1);
+
+    httpBalls = [mk(2), mk(3)]; // meanwhile the HTTP backup check brings in two balls
+    await advance(2_500);
+    expect(received).toEqual([1, 2, 3]);
+
+    retry.open(); // the network is back; the server replays everything after ball 1
+    [2, 3, 4, 5, 6].forEach((seq) => retry.ball(seq)); // 2 and 3 are repeats and are ignored
+    await advance(2_500); // the replay has gone quiet
+    expect(received).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(caught).toEqual([5]); // balls 2 to 6 in total, not just the ones replayed last
+  });
+
+  it("does not count a normal live ball that arrives well after the replay", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    latest().serverClosed();
+    await advance(2_000);
+    latest().open();
+    latest().ball(2);
+    latest().ball(3);
+    await advance(2_000);
+    latest().ball(4); // a normal live ball, 3 seconds later
+    await advance(3_000);
+    expect(caught).toEqual([2]);
+  });
+
+  it("says nothing when no balls were missed", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    latest().serverClosed();
+    await advance(2_000);
+    latest().open();
+    await advance(3_000);
+    expect(caught).toEqual([]);
+  });
+
+  it("reports the total once, even if the connection drops twice before it settles", async () => {
+    conn.start(0);
+    latest().open();
+    latest().ball(1);
+    latest().serverClosed();
+    await advance(2_000);
+    latest().open();
+    latest().ball(2);
+    latest().serverClosed(); // drops again straight away
+    await advance(2_500);
+    latest().open();
+    latest().ball(3);
+    latest().ball(4);
+    await advance(2_500);
+    expect(caught).toEqual([3]); // from ball 1: balls 2, 3 and 4
   });
 });

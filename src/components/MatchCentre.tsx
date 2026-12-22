@@ -17,6 +17,7 @@ interface Snapshot {
 }
 
 const FEED_SIZE = 30;
+const NOTICE_MS = 4000; // how long the "back online" message stays
 
 export function MatchCentre({ id }: { id: string }) {
   const [data, setData] = useState<{ match: MatchMeta; balls: ApiBall[] } | null>(null);
@@ -25,6 +26,7 @@ export function MatchCentre({ id }: { id: string }) {
   const [caughtUp, setCaughtUp] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0); // bump to try loading again
   const connection = useRef<LiveMatchConnection | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,8 +44,14 @@ export function MatchCentre({ id }: { id: string }) {
           onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
           onStatus: (next, missed) => {
             setStatus(next);
-            if (missed) setCaughtUp(missed);
-            else if (next !== "live") setCaughtUp(null);
+            if (missed) {
+              setCaughtUp(missed);
+              clearTimeout(noticeTimer.current);
+              noticeTimer.current = setTimeout(() => setCaughtUp(null), NOTICE_MS); // then it disappears
+            } else if (next !== "live") {
+              clearTimeout(noticeTimer.current);
+              setCaughtUp(null);
+            }
           },
         });
         connection.current = live;
@@ -58,6 +66,7 @@ export function MatchCentre({ id }: { id: string }) {
 
     return () => {
       cancelled = true;
+      clearTimeout(noticeTimer.current);
       connection.current?.stop();
       connection.current = null;
     };
