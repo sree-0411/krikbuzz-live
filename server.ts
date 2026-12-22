@@ -30,6 +30,10 @@ async function main() {
   });
 
   startSimulator();
+
+  // The toxicity model loads in the background. Until it is ready, chat moderation uses the word list alone.
+  const { startToxicityModel } = await import("./src/server/ai/toxicityRuntime");
+  void startToxicityModel();
 }
 
 main().catch((err) => {

@@ -42,3 +42,6 @@ next-env.d.ts
 
 # keep the example settings file
 !.env.example
+
+# downloaded AI models
+/.models/

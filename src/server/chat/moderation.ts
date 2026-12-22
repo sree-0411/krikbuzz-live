@@ -1,10 +1,16 @@
+import { llmModerationLayer } from "../ai/llmModeration";
+import { modelLayer } from "../ai/toxicity";
+
 // Decides whether a chat message may be posted. It runs a list of "layers" in order and the first
-// layer that objects wins. Today there is one layer (a word list). Smarter layers (a small
-// text-understanding model, then an API as a backup) are added to the same list later.
-export type Verdict = { allowed: true } | { allowed: false; layer: string; reason: string };
+// layer that objects wins: a word list, a small pre-trained toxicity model, and an optional
+// language model that is only asked about borderline messages. Each smarter layer fails open
+// (no model, too slow, no key), so the chat keeps working with whatever is available.
+// `unsure` means "allowed, but only just": it wakes up layers marked onlyIfUnsure.
+export type Verdict = { allowed: true; unsure?: boolean } | { allowed: false; layer: string; reason: string };
 
 export interface ModerationLayer {
   name: string;
+  onlyIfUnsure?: boolean; // run only when an earlier layer found the message borderline (saves calls to paid or limited services)
   check(text: string): Verdict | Promise<Verdict>;
 }
 
@@ -110,13 +116,16 @@ export const wordListLayer: ModerationLayer = {
   },
 };
 
-// The layers, cheapest first. Add the model layer here later.
-export const defaultLayers: ModerationLayer[] = [wordListLayer];
+// The layers, cheapest first: word list, then the toxicity model, then (only for borderline messages) a language model.
+export const defaultLayers: ModerationLayer[] = [wordListLayer, modelLayer, llmModerationLayer];
 
 export async function moderate(text: string, layers: ModerationLayer[] = defaultLayers): Promise<Verdict> {
+  let unsure = false;
   for (const layer of layers) {
+    if (layer.onlyIfUnsure && !unsure) continue;
     const verdict = await layer.check(text);
     if (!verdict.allowed) return verdict;
+    if (verdict.unsure) unsure = true;
   }
   return { allowed: true };
 }
