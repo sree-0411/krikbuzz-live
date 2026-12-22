@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import { BUCKETS, nextOpenOver, type Bucket } from "@/lib/predictions";
 import { useAuth } from "./AuthProvider";
+
+const NOTICE_MS = 2000; // how long the "Locked in" message stays
 
 interface Prediction {
   innings: number;
@@ -31,6 +33,10 @@ export function PredictionsPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Bucket | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // stop the timer if the panel goes away
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   useEffect(() => {
     if (!token) return;
@@ -55,6 +61,7 @@ export function PredictionsPanel({
   async function guess(bucket: Bucket) {
     if (!open) return;
     setBusy(bucket);
+    clearTimeout(noticeTimer.current);
     setMessage(null);
     try {
       const { prediction } = await apiFetch<{ prediction: Prediction }>(`/api/matches/${match.id}/predictions`, {
@@ -63,6 +70,7 @@ export function PredictionsPanel({
       });
       setMine((list) => [prediction, ...(list ?? [])]);
       setMessage({ kind: "ok", text: `Locked in: over ${open.over + 1}, ${bucket} runs.` });
+      noticeTimer.current = setTimeout(() => setMessage(null), NOTICE_MS); // then it disappears (errors stay)
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiClientError ? err.message : "Could not save your guess" });
     } finally {
