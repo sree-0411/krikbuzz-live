@@ -1,0 +1,122 @@
+// Decides whether a chat message may be posted. It runs a list of "layers" in order and the first
+// layer that objects wins. Today there is one layer (a word list). Smarter layers (a small
+// text-understanding model, then an API as a backup) are added to the same list later.
+export type Verdict = { allowed: true } | { allowed: false; layer: string; reason: string };
+
+export interface ModerationLayer {
+  name: string;
+  check(text: string): Verdict | Promise<Verdict>;
+}
+
+const BLOCKED: Verdict = {
+  allowed: false,
+  layer: "word-list",
+  reason: "That message looks abusive, so it was not posted. Please keep the chat friendly.",
+};
+
+// Strong abuse and slurs. A message is blocked if a word STARTS with one of these
+// (so "fucking" and "shitty" are caught). Only long, unmistakable stems go here: a short stem
+// would also catch innocent words (for example "nigg" would block "niggling injury").
+const STEMS = [
+  "fuck", "motherfuck", "shit", "bitch", "bastard", "cunt", "whore", "slut", "asshole", "dickhead",
+  "retard", "nigger", "nigga", "faggot", "rape", "wanker", "twat",
+  // Hindi / Hinglish abuse that fans use
+  "madarchod", "madrchod", "behenchod", "bhenchod", "benchod", "bhosd", "chutiy", "gaand", "bsdk",
+];
+
+// Words that are only abuse when they are the WHOLE word ("ass" would match "assist" as a stem).
+// ("lauda" is here, not above, because "laudable" starts with it.)
+const EXACT = ["ass", "gandu", "randi", "harami", "lund", "lauda", "kys", "stfu", "dick", "piss"];
+
+// Phrases that threaten someone. Matched after spaces are squeezed to one.
+const PHRASES = ["kill yourself", "kill you", "kill u", "go die", "hope you die", "hope u die", "i will find you", "die in a fire"];
+
+// Rude, but only abusive when pointed at someone ("you idiot"). "That was a stupid shot" is fine.
+const INSULTS = new Set([
+  "idiot", "idiots", "moron", "morons", "stupid", "dumb", "loser", "losers", "useless", "pathetic", "worthless",
+  "trash", "garbage", "clown", "fool", "jerk", "scum", "coward", "shameless", "ugly", "disgrace",
+]);
+const SECOND_PERSON = new Set(["you", "u", "ur", "your", "youre", "yourself", "yo", "ya", "thou"]);
+
+const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", $: "s" };
+
+// Lower-case, turn "sh1t" and "f@ck" into plain letters, and keep "*" (used as a mask: "f*ck").
+// A "!" or "|" counts as the letter i only INSIDE a word ("sh!t"), never at the end ("ass!").
+function normalize(text: string): string {
+  const plain = text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(?<=[a-z])[!|](?=[a-z])/g, "i");
+  return [...plain].map((ch) => LEET[ch] ?? ch).join("");
+}
+
+function tokenize(normalized: string): string[] {
+  const tokens = normalized.split(/[^a-z*]+/).filter(Boolean);
+  // "f u c k": letters spaced apart are glued back into one word
+  const out: string[] = [];
+  let run = "";
+  for (const t of [...tokens, ""]) {
+    if (t.length === 1) {
+      run += t;
+      continue;
+    }
+    if (run.length >= 3) out.push(run); // the glued word ("fuck") ...
+    if (run.length > 0) out.push(...run.split("")); // ... and the letters on their own ("u" still counts as "you")
+    run = "";
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+const runsToOne = (t: string) => t.replace(/(.)\1+/g, "$1");
+const runsToTwo = (t: string) => t.replace(/(.)\1{2,}/g, "$1$1");
+
+// "fuuuck" -> "fuck", "assss" -> "ass". Returns every spelling worth checking.
+function variants(token: string): string[] {
+  return [...new Set([token, runsToTwo(token), runsToOne(token)])];
+}
+
+// "f*ck" matches "fuck" when each * stands for exactly one letter.
+function maskedMatches(token: string, word: string): boolean {
+  if (token.length !== word.length) return false;
+  for (let i = 0; i < token.length; i++) if (token[i] !== "*" && token[i] !== word[i]) return false;
+  return true;
+}
+
+function isBadToken(token: string): boolean {
+  for (const v of variants(token)) {
+    if (STEMS.some((s) => v.startsWith(s)) || EXACT.includes(v)) return true;
+    if (v.includes("*") && [...STEMS, ...EXACT].some((w) => maskedMatches(v, w))) return true;
+  }
+  return false;
+}
+
+export const wordListLayer: ModerationLayer = {
+  name: "word-list",
+  check(text) {
+    const normalized = normalize(text);
+    const tokens = tokenize(normalized);
+
+    if (tokens.some(isBadToken)) return BLOCKED;
+
+    const squeezed = normalized.replace(/[^a-z]+/g, " ").trim();
+    if (PHRASES.some((p) => squeezed.includes(p))) return BLOCKED;
+
+    const aimedAtSomeone = tokens.some((t) => SECOND_PERSON.has(t));
+    if (aimedAtSomeone && tokens.some((t) => variants(t).some((v) => INSULTS.has(v)))) return BLOCKED;
+
+    return { allowed: true };
+  },
+};
+
+// The layers, cheapest first. Add the model layer here later.
+export const defaultLayers: ModerationLayer[] = [wordListLayer];
+
+export async function moderate(text: string, layers: ModerationLayer[] = defaultLayers): Promise<Verdict> {
+  for (const layer of layers) {
+    const verdict = await layer.check(text);
+    if (!verdict.allowed) return verdict;
+  }
+  return { allowed: true };
+}
