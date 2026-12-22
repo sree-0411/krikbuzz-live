@@ -5,7 +5,11 @@ import { ApiClientError, apiFetch } from "@/lib/api";
 import { computeScoreboard, ballLabel } from "@/lib/cricket/scoreboard";
 import { mergeBalls } from "@/lib/cricket/merge";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
+import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
+import { ChatPanel } from "./ChatPanel";
+import { LeaderboardPanel } from "./LeaderboardPanel";
+import { PredictionsPanel } from "./PredictionsPanel";
 import { SimulatePanel } from "./SimulatePanel";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
@@ -18,6 +22,14 @@ interface Snapshot {
 
 const FEED_SIZE = 30;
 const NOTICE_MS = 4000; // how long the "back online" message stays
+const CHAT_KEPT = 100; // messages kept on screen
+
+// Adds messages to the chat without duplicates (a message can arrive both live and from the history).
+function mergeChat(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  const byId = new Map(current.map((m) => [m.id, m]));
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-CHAT_KEPT);
+}
 
 export function MatchCentre({ id }: { id: string }) {
   const [data, setData] = useState<{ match: MatchMeta; balls: ApiBall[] } | null>(null);
@@ -25,6 +37,10 @@ export function MatchCentre({ id }: { id: string }) {
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const [caughtUp, setCaughtUp] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0); // bump to try loading again
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [boardVersion, setBoardVersion] = useState(0); // bumps whenever new standings arrive
+  const [chat, setChat] = useState<ChatMessage[] | null>(null);
   const connection = useRef<LiveMatchConnection | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -42,6 +58,13 @@ export function MatchCentre({ id }: { id: string }) {
         const live = new LiveMatchConnection({
           matchId: id,
           onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
+          onEvent: (event) => {
+            if (event.type === "chat") setChat((list) => mergeChat(list ?? [], [event]));
+            else {
+              setLeaderboard(event.leaderboard);
+              setBoardVersion((v) => v + 1); // the fan's own guesses get their points
+            }
+          },
           onStatus: (next, missed) => {
             setStatus(next);
             if (missed) {
@@ -71,6 +94,40 @@ export function MatchCentre({ id }: { id: string }) {
       connection.current = null;
     };
   }, [id, attempt]);
+
+  // The leaderboard: loaded once, then kept fresh by "leaderboard" messages on the live line.
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${id}/leaderboard`)
+      .then((r) => {
+        if (cancelled) return;
+        setLeaderboard(r.leaderboard);
+        setBoardError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) setBoardError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  // Chat history: loaded when the line opens, and again after every reconnect so that
+  // messages sent while this phone was offline are filled in (duplicates are merged by id).
+  useEffect(() => {
+    if (status !== "live") return;
+    let cancelled = false;
+    apiFetch<{ messages: ChatMessage[] }>(`/api/matches/${id}/chat`)
+      .then((r) => {
+        if (!cancelled) setChat((list) => mergeChat(list ?? [], r.messages));
+      })
+      .catch(() => {
+        if (!cancelled) setChat((list) => list ?? []);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, status]);
 
   // Show balls an admin just bowled straight away. The live line delivers them too,
   // and duplicates are merged away by seq.
@@ -195,6 +252,9 @@ export function MatchCentre({ id }: { id: string }) {
         </section>
       )}
 
+      <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
+      <LeaderboardPanel entries={leaderboard} error={boardError} />
+
       <section className="card" aria-labelledby="feed-heading">
         <h2 id="feed-heading">Ball by ball</h2>
         {feed.length === 0 ? (
@@ -217,6 +277,12 @@ export function MatchCentre({ id }: { id: string }) {
           </ul>
         )}
       </section>
+
+      <ChatPanel
+        matchId={match.id}
+        messages={chat}
+        onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
+      />
 
       <SimulatePanel
         matchId={match.id}

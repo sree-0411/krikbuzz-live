@@ -158,3 +158,26 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .badge-ok { background: #e8f6ee; color: var(--green); }
 .badge-wait { background: #fff0c2; color: #7a5600; }
 .sub-heading { font-size: 1rem; margin: 1.25rem 0 0.25rem; }
+
+/* predictions, leaderboard, chat */
+.guesses { list-style: none; margin: 0; padding: 0; }
+.guesses li { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.45rem 0; border-top: 1px solid var(--border); }
+.guesses li:first-child { border-top: 0; }
+.pts { font-weight: 700; color: var(--muted); }
+.pts-win { color: var(--green); }
+
+.board { width: 100%; border-collapse: collapse; }
+.board th, .board td { text-align: left; padding: 0.5rem 0.4rem; border-top: 1px solid var(--border); }
+.board thead th { border-top: 0; font-size: 0.85rem; color: var(--muted); }
+.board .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.board tr.me { background: #fff8dc; }
+
+.chat-list { list-style: none; margin: 0 0 0.75rem; padding: 0; max-height: 18rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.chat-list li { display: grid; grid-template-columns: auto 1fr; column-gap: 0.5rem; padding: 0.5rem 0.7rem; border-top: 1px solid var(--border); }
+.chat-list li:first-child { border-top: 0; }
+.chat-list li.chat-mine { background: #fff8dc; }
+.chat-name { font-weight: 700; }
+.chat-time { text-align: right; }
+.chat-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.chat-form { display: flex; gap: 0.5rem; }
+.chat-form input { flex: 1; min-width: 0; }

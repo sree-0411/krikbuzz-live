@@ -12,8 +12,8 @@ Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 | M1 Auth and roles (email + password, Google sign-in, admin promotion) | Done |
 | M2 Live feed and scorecard (sequenced balls, correct overs and run rate) | Done |
 | M3 Realtime (WebSocket fan-out, reconnect replay) | Done |
-| M4 Predictions and leaderboard | Planned |
-| M5 Fan chat, rate limit, moderation | Planned |
+| M4 Predictions and leaderboard | Done |
+| M5 Fan chat, rate limit, moderation | Done with a word-list moderation layer. The AI model layers come next |
 | M6 AI commentary and "Ask the match" | Planned |
 | M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | In progress, built with each screen |
 
@@ -75,11 +75,18 @@ Errors always look like `{ "error": "message" }`.
 | `GET /api/matches/:id` | anyone | Scoreboard, recent balls and `lastSeq`: everything for the first draw |
 | `GET /api/matches/:id/balls?since=<seq>` | anyone | Every ball after `seq`, oldest first |
 | `POST /api/matches/:id/simulate` `{balls?}` | admin | Bowl 1 to 60 balls right now |
+| `POST /api/matches/:id/predictions` `{innings,over,bucket}` | logged in | Guess an over's runs: `0-5`, `6-10` or `11+`. Overs count from 0. 201, or 409 if already guessed or the over has started |
+| `GET /api/matches/:id/predictions` | logged in | My own guesses and their points |
+| `GET /api/matches/:id/leaderboard?limit=` | anyone | `{ leaderboard: [{ rank, userId, name, points, scored, predictions }] }`, names only, no emails |
+| `POST /api/matches/:id/chat` `{text}` | logged in | 201 `{ message }`. 429 past 5 messages per 10 s (with `Retry-After`), 422 if abusive, 400 if empty or over 500 characters |
+| `GET /api/matches/:id/chat?limit=` | anyone | The latest messages, oldest first |
 
 ### WebSocket
 
 `ws://<host>/ws?matchId=<id>&since=<seq>` (use `wss://` on https). `since` is the last ball the fan already has (default 0).
-Every message is one ball as JSON: `{ "type": "ball", "seq": 42, "matchId": "demo", ... }`, with `seq` always increasing by exactly 1.
+Balls are JSON: `{ "type": "ball", "seq": 42, "matchId": "demo", ... }`, with `seq` always increasing by exactly 1.
+Two other message types share the line, and they carry no `seq`, so a client that only wants balls can skip anything whose `type` is not `"ball"`:
+`{ "type": "chat", "id", "name", "text", "createdAt", ... }` when someone posts, and `{ "type": "leaderboard", "leaderboard": [top 10] }` when an over has been scored.
 Bad requests are refused before connecting: 400 (bad `matchId` or `since`), 404 (unknown match).
 
 ## How it works
@@ -103,6 +110,17 @@ it throws the connection away and reconnects from its last `seq`. A connection a
 **Slow or silent phones (server side).** The hub pings every 30 seconds and drops connections that do not answer. A phone that falls more than
 1 MB behind is dropped too; it reconnects and replays, rather than slowing everyone else down.
 
+**Predictions.** A fan guesses the runs of an over before it starts. The rules live in `src/lib/predictions.ts` (plain functions, no database).
+An over is locked the moment its first ball is saved, and the server enforces that in the same SQL statement that saves the guess, so a guess can never slip in after the ball.
+The database's unique rule (fan, match, innings, over) allows one guess per fan per over. When the 6th legal ball of an over is saved, the runs in that over (bat runs plus extras) pick the bucket;
+the right bucket earns 10 points, the neighbouring bucket 3, otherwise 0. Only guesses without points are touched, so scoring twice is harmless. If an innings ends early, guesses for overs that will never be bowled are closed with 0 points.
+The leaderboard is just the sum of points per fan, and a fresh top 10 is pushed to every fan when an over is scored. Scoring runs after the ball is announced and can never stop the match.
+
+**Chat.** A message goes through, in order: login (401), rate limit (429), format (400), moderation (422), then it is saved and pushed to everyone watching the match.
+The rate limiter (`src/server/chat/rateLimit.ts`) remembers each fan's last allowed messages and refuses a 6th within 10 seconds. It sits behind a small interface so a shared store (Redis) can replace the in-memory one when the app runs on several servers.
+Moderation (`src/server/chat/moderation.ts`) runs a list of layers and stops at the first that objects; today there is one layer, a word list that understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck`, and that only blocks mild insults ("idiot") when aimed at someone ("you idiot").
+A refused message is never saved or shown to anyone.
+
 **The scoreboard is derived, never stored.** Runs, wickets, overs and run rate are calculated from the stored balls
 (`src/lib/cricket/`), the same code on the server and in the browser. Overs count legal balls only: wides and no-balls add runs but are not one of the six.
 Because nothing is held in memory, a server restart loses nothing.
@@ -124,6 +142,9 @@ src/server/auth/          passwords, tokens, roles, Google check
 src/server/matches/       match and ball queries
 src/server/simulator/     ball generator, service and the 3-second loop
 src/server/realtime/      WebSocket hub and the "ball was saved" announcement
+src/server/predictions/   saving guesses, scoring overs, the leaderboard
+src/server/chat/          rate limiter, moderation layers, chat messages
+src/lib/predictions.ts    prediction rules (buckets, points, which over is open)
 src/lib/liveMatch.ts      the phone side: connect, catch up, retry
 src/server/db/            connection and table definitions
 tests/                    contract and unit tests

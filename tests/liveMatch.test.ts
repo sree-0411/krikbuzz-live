@@ -303,3 +303,63 @@ describe("the missed-balls count", () => {
     expect(caught).toEqual([3]); // from ball 1: balls 2, 3 and 4
   });
 });
+
+describe("chat and leaderboard messages", () => {
+  let events: { type: string }[];
+  let withEvents: LiveMatchConnection;
+
+  beforeEach(() => {
+    conn.stop(); // the default connection from the outer setup is not used here
+    events = [];
+    withEvents = new LiveMatchConnection({
+      matchId: "demo",
+      onBalls: (b) => received.push(...b.map((x) => x.seq)),
+      onStatus: () => {},
+      onEvent: (e) => events.push(e),
+    });
+  });
+  afterEach(() => withEvents.stop());
+
+  const send = (msg: object) => latest().onmessage?.({ data: JSON.stringify(msg) });
+
+  it("hands them to the screen without disturbing the order of balls", () => {
+    withEvents.start(0);
+    latest().open();
+    latest().ball(1);
+    send({ type: "chat", id: 1, matchId: "demo", userId: "u", name: "Asha", text: "hi", createdAt: "2026-01-01T00:00:00Z" });
+    send({ type: "leaderboard", matchId: "demo", leaderboard: [] });
+    latest().ball(2);
+    expect(events.map((e) => e.type)).toEqual(["chat", "leaderboard"]);
+    expect(received).toEqual([1, 2]);
+    expect(sockets()).toHaveLength(1); // nothing was treated as a gap: no reconnect
+  });
+
+  it("ignores unknown or broken messages", () => {
+    withEvents.start(0);
+    latest().open();
+    send({ type: "hello" });
+    send({ nothing: true });
+    latest().onmessage?.({ data: "not json" });
+    expect(events).toEqual([]);
+    expect(received).toEqual([]);
+  });
+
+  it("does not let chat hide a line that has stopped delivering balls", async () => {
+    withEvents.start(0);
+    latest().open();
+    for (let t = 0; t < 4; t++) {
+      await advance(3000);
+      send({ type: "chat", id: t, matchId: "demo", userId: "u", name: "A", text: "x", createdAt: "2026-01-01T00:00:00Z" });
+    }
+    // 12 s with chat but no balls: the watchdog must still have asked the server about balls
+    expect(httpCalls.length).toBeGreaterThan(0);
+  });
+
+  it("drops them during a simulated outage, like everything else", () => {
+    withEvents.start(0);
+    latest().open();
+    withEvents.dropFor(10_000);
+    send({ type: "chat", id: 1, matchId: "demo", userId: "u", name: "A", text: "x", createdAt: "2026-01-01T00:00:00Z" });
+    expect(events).toEqual([]);
+  });
+});
