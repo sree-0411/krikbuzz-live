@@ -16,7 +16,15 @@ const OPTIONS = [
 
 // Admin-only control that makes the match bowl right now. The server checks the role itself,
 // this panel is just hidden from everyone else.
-export function SimulatePanel({ matchId, onBowled }: { matchId: string; onBowled: (balls: ApiBall[]) => void }) {
+export function SimulatePanel({
+  matchId,
+  onBowled,
+  onDrop,
+}: {
+  matchId: string;
+  onBowled: (balls: ApiBall[]) => void;
+  onDrop: (ms: number) => void;
+}) {
   const { user, token } = useAuth();
   const [busy, setBusy] = useState<number | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -57,6 +65,21 @@ export function SimulatePanel({ matchId, onBowled }: { matchId: string; onBowled
           </button>
         ))}
       </div>
+      <h3 className="sub-heading">Test the reconnect</h3>
+      <p className="muted small">
+        Cuts your live connection for 10 seconds while the match carries on. When it comes back you should see every
+        missed ball filled in, in order.
+      </p>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          onDrop(10_000);
+          setMessage({ kind: "ok", text: "Connection cut for 10 seconds. Watch the feed catch up after." });
+        }}
+      >
+        Simulate network drop (10 s)
+      </button>
       <div role="status" className={message ? (message.kind === "ok" ? "notice" : "alert") : undefined}>
         {message?.text}
       </div>

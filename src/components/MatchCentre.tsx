@@ -5,6 +5,7 @@ import { ApiClientError, apiFetch } from "@/lib/api";
 import { computeScoreboard, ballLabel } from "@/lib/cricket/scoreboard";
 import { mergeBalls } from "@/lib/cricket/merge";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
+import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
 import { SimulatePanel } from "./SimulatePanel";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
@@ -15,46 +16,38 @@ interface Snapshot {
   lastSeq: number;
 }
 
-const POLL_MS = 2000;
 const FEED_SIZE = 30;
 
 export function MatchCentre({ id }: { id: string }) {
   const [data, setData] = useState<{ match: MatchMeta; balls: ApiBall[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [status, setStatus] = useState<LiveStatus>("connecting");
+  const [caughtUp, setCaughtUp] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0); // bump to try loading again
-  const lastSeq = useRef(0);
+  const connection = useRef<LiveMatchConnection | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
 
-    // After the first load we keep asking "any balls after the last one I have?".
-    // If the network drops, the next successful ask returns every ball that was missed.
-    function poll() {
-      timer = setTimeout(async () => {
-        try {
-          const { balls } = await apiFetch<{ balls: ApiBall[] }>(`/api/matches/${id}/balls?since=${lastSeq.current}`);
-          if (cancelled) return;
-          if (balls.length > 0) {
-            lastSeq.current = balls[balls.length - 1].seq;
-            setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d));
-          }
-          setOffline(false);
-        } catch {
-          if (!cancelled) setOffline(true);
-        }
-        if (!cancelled) poll();
-      }, POLL_MS);
-    }
-
+    // 1. load the match once (scoreboard + recent balls + the last seq)
+    // 2. open the live line, telling the server "my last ball was <lastSeq>"
     apiFetch<Snapshot>(`/api/matches/${id}`)
       .then((snap) => {
         if (cancelled) return;
-        lastSeq.current = snap.lastSeq;
         setData({ match: snap.match, balls: snap.balls });
         setLoadError(null);
-        poll();
+
+        const live = new LiveMatchConnection({
+          matchId: id,
+          onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
+          onStatus: (next, missed) => {
+            setStatus(next);
+            if (missed) setCaughtUp(missed);
+            else if (next !== "live") setCaughtUp(null);
+          },
+        });
+        connection.current = live;
+        live.start(snap.lastSeq);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -65,12 +58,13 @@ export function MatchCentre({ id }: { id: string }) {
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      connection.current?.stop();
+      connection.current = null;
     };
   }, [id, attempt]);
 
-  // Show balls an admin just bowled straight away. We do NOT move lastSeq here: the polling
-  // fetches them again (and anything the timer bowled in between), and duplicates are merged away.
+  // Show balls an admin just bowled straight away. The live line delivers them too,
+  // and duplicates are merged away by seq.
   function showBowled(newBalls: ApiBall[]) {
     if (newBalls.length > 0) setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, newBalls) } : d));
   }
@@ -114,9 +108,14 @@ export function MatchCentre({ id }: { id: string }) {
 
   return (
     <>
-      {offline && (
+      {status === "reconnecting" && (
         <p className="alert" role="status">
-          Connection lost. Reconnecting… we will fill in any balls you missed.
+          Connection lost. Reconnecting… we will fill in every ball you missed.
+        </p>
+      )}
+      {caughtUp !== null && status === "live" && (
+        <p className="notice" role="status">
+          Back online. Filled in {caughtUp} missed {caughtUp === 1 ? "ball" : "balls"}.
         </p>
       )}
 
@@ -125,7 +124,12 @@ export function MatchCentre({ id }: { id: string }) {
           <h1 id="score-heading">
             {match.teamA} vs {match.teamB}
           </h1>
-          <span className={`badge ${match.status === "live" ? "badge-live" : "badge-fan"}`}>{match.status}</span>
+          <span className="badges">
+            <span className={`badge ${status === "live" ? "badge-ok" : "badge-wait"}`}>
+              {status === "live" ? "Connected" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+            </span>
+            <span className={`badge ${match.status === "live" ? "badge-live" : "badge-fan"}`}>{match.status}</span>
+          </span>
         </div>
 
         {sb.previous && (
@@ -205,7 +209,11 @@ export function MatchCentre({ id }: { id: string }) {
         )}
       </section>
 
-      <SimulatePanel matchId={match.id} onBowled={showBowled} />
+      <SimulatePanel
+        matchId={match.id}
+        onBowled={showBowled}
+        onDrop={(ms) => connection.current?.dropFor(ms)}
+      />
     </>
   );
 }

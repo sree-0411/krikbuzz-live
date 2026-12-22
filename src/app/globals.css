@@ -153,3 +153,8 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .skeleton-line { height: 1rem; border-radius: 6px; background: linear-gradient(90deg, #e8ecf5, #f4f6fb, #e8ecf5); background-size: 200% 100%; animation: shimmer 1.4s infinite; margin-top: 0.75rem; width: 60%; }
 .skeleton-line.wide { width: 90%; height: 1.6rem; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.badges { display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: flex-end; }
+.badge-ok { background: #e8f6ee; color: var(--green); }
+.badge-wait { background: #fff0c2; color: #7a5600; }
+.sub-heading { font-size: 1rem; margin: 1.25rem 0 0.25rem; }
