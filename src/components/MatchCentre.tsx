@@ -5,6 +5,7 @@ import { ApiClientError, apiFetch } from "@/lib/api";
 import { computeScoreboard, ballLabel } from "@/lib/cricket/scoreboard";
 import { mergeBalls } from "@/lib/cricket/merge";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
+import { SimulatePanel } from "./SimulatePanel";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
 type MatchMeta = MatchInfo & { status: string };
@@ -67,6 +68,12 @@ export function MatchCentre({ id }: { id: string }) {
       clearTimeout(timer);
     };
   }, [id, attempt]);
+
+  // Show balls an admin just bowled straight away. We do NOT move lastSeq here: the polling
+  // fetches them again (and anything the timer bowled in between), and duplicates are merged away.
+  function showBowled(newBalls: ApiBall[]) {
+    if (newBalls.length > 0) setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, newBalls) } : d));
+  }
 
   if (loadError) {
     return (
@@ -197,6 +204,8 @@ export function MatchCentre({ id }: { id: string }) {
           </ul>
         )}
       </section>
+
+      <SimulatePanel matchId={match.id} onBowled={showBowled} />
     </>
   );
 }
