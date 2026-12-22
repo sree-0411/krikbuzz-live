@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Ball } from "@/lib/cricket/types";
 import { ballsSince, getMatch, toApiBall } from "../matches/repo";
-import { setBallPublisher } from "./publish";
+import { setBallPublisher, setEventPublisher } from "./publish";
 
 const HEARTBEAT_MS = 30_000;
 const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind is dropped; it reconnects and catches up
@@ -32,7 +32,8 @@ function refuse(socket: Duplex, status: string, reason: string) {
 
 // Attaches the live-score WebSocket at /ws to an HTTP server.
 //   /ws?matchId=<id>&since=<seq>
-// Every message is one ball as JSON: { type: "ball", seq, ... }.
+// Balls are JSON messages { type: "ball", seq, ... }. Chat and leaderboard updates arrive as
+// other message types ("chat", "leaderboard") without a seq.
 // `since` is the last seq the fan already has; they get every later ball, in order, then live ones.
 export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback): Hub {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
@@ -98,6 +99,22 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     }
   }
 
+  // A chat message or leaderboard update: serialized once, sent to everyone watching the match.
+  // These have no order to keep (unlike balls), so they go out straight away, even mid-replay.
+  function publishEvent(matchId: string, event: object): void {
+    const clients = byMatch.get(matchId);
+    if (!clients || clients.size === 0) return;
+    const json = JSON.stringify(event);
+    for (const c of clients) {
+      if (c.ws.readyState !== WebSocket.OPEN) continue;
+      if (c.ws.bufferedAmount > MAX_BACKLOG_BYTES) {
+        c.ws.terminate();
+        continue;
+      }
+      c.ws.send(json);
+    }
+  }
+
   server.on("upgrade", async (req, socket, head) => {
     let url: URL;
     try {
@@ -158,12 +175,14 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
   }, HEARTBEAT_MS);
 
   setBallPublisher(publish);
+  setEventPublisher(publishEvent);
 
   return {
     connectionCount: () => [...byMatch.values()].reduce((n, s) => n + s.size, 0),
     close: async () => {
       clearInterval(heartbeat);
       setBallPublisher(undefined);
+      setEventPublisher(undefined);
       for (const clients of byMatch.values()) for (const c of clients) c.ws.terminate();
       byMatch.clear();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

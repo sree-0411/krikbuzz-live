@@ -35,3 +35,11 @@ export async function createMatch(id: string, opts: { oversLimit?: number; loopi
     [id, opts.oversLimit ?? 20, opts.looping ?? false],
   );
 }
+
+// A fan account for tests. Returns the bearer token and the user id.
+export async function makeFan(name: string, email = `${name.toLowerCase().replace(/\W+/g, "")}@example.com`) {
+  const { POST: signup } = await import("@/app/api/auth/signup/route");
+  const res = await signup(post("/api/auth/signup", { email, password: "password123", name }));
+  const body = await res.json();
+  return { token: body.token as string, id: body.user.id as string, name };
+}

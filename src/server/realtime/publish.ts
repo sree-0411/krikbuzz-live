@@ -17,3 +17,17 @@ export function setBallPublisher(fn: Publisher | undefined): void {
 export function publishBall(matchId: string, ball: Ball): void {
   g.__krikbuzzPublishBall?.(matchId, ball);
 }
+
+// Same idea for everything that is not a ball (chat messages, leaderboard updates):
+// one JSON message sent to every fan watching the match.
+type EventPublisher = (matchId: string, event: object) => void;
+
+const ge = globalThis as unknown as { __krikbuzzPublishEvent?: EventPublisher };
+
+export function setEventPublisher(fn: EventPublisher | undefined): void {
+  ge.__krikbuzzPublishEvent = fn;
+}
+
+export function publishEvent(matchId: string, event: object): void {
+  ge.__krikbuzzPublishEvent?.(matchId, event);
+}
