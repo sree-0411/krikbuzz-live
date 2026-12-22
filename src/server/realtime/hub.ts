@@ -1,0 +1,172 @@
+import type { IncomingMessage, Server } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer } from "ws";
+import type { Ball } from "@/lib/cricket/types";
+import { ballsSince, getMatch, toApiBall } from "../matches/repo";
+import { setBallPublisher } from "./publish";
+
+const HEARTBEAT_MS = 30_000;
+const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind is dropped; it reconnects and catches up
+const BATCH = 1000;
+
+interface Client {
+  ws: WebSocket;
+  matchId: string;
+  lastSent: number; // the highest seq this fan has been sent
+  catching: boolean; // true while we are replaying missed balls from the database
+  waiting: Ball[]; // live balls that arrived during the replay
+  alive: boolean;
+}
+
+export interface Hub {
+  close(): Promise<void>;
+  connectionCount(): number;
+}
+
+type UpgradeFallback = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+
+function refuse(socket: Duplex, status: string, reason: string) {
+  socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${reason}`);
+  socket.destroy();
+}
+
+// Attaches the live-score WebSocket at /ws to an HTTP server.
+//   /ws?matchId=<id>&since=<seq>
+// Every message is one ball as JSON: { type: "ball", seq, ... }.
+// `since` is the last seq the fan already has; they get every later ball, in order, then live ones.
+export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback): Hub {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  const byMatch = new Map<string, Set<Client>>();
+
+  function send(c: Client, seq: number, json: string): void {
+    if (c.ws.readyState !== WebSocket.OPEN) return;
+    if (c.ws.bufferedAmount > MAX_BACKLOG_BYTES) {
+      c.ws.terminate();
+      return;
+    }
+    c.ws.send(json);
+    c.lastSent = seq;
+  }
+
+  // Brings one fan fully up to date, in order, with no gaps and no repeats.
+  // Used when they first connect AND whenever we notice a ball was skipped.
+  async function catchUp(c: Client): Promise<void> {
+    if (c.catching) return;
+    c.catching = true;
+    try {
+      for (;;) {
+        // 1. everything stored after what they have
+        for (;;) {
+          const rows = await ballsSince(c.matchId, c.lastSent, BATCH);
+          for (const b of rows) send(c, b.seq, JSON.stringify(toApiBall(c.matchId, b)));
+          if (rows.length < BATCH) break;
+        }
+
+        // 2. balls that were published while we were busy. This part has no `await`,
+        //    so nothing can slip in between "drain" and "stop catching up".
+        c.waiting.sort((a, b) => a.seq - b.seq);
+        let gap = false;
+        for (const b of c.waiting) {
+          if (b.seq <= c.lastSent) continue; // already sent from the database
+          if (b.seq !== c.lastSent + 1) {
+            gap = true;
+            break;
+          }
+          send(c, b.seq, JSON.stringify(toApiBall(c.matchId, b)));
+        }
+        c.waiting = [];
+        if (!gap) return;
+      }
+    } catch (err) {
+      console.error("[ws] catch-up failed:", err);
+      c.ws.terminate(); // the phone will reconnect and ask again
+    } finally {
+      c.catching = false;
+    }
+  }
+
+  // A new ball was saved: send it to everyone watching that match.
+  function publish(matchId: string, ball: Ball): void {
+    const clients = byMatch.get(matchId);
+    if (!clients || clients.size === 0) return;
+    const json = JSON.stringify(toApiBall(matchId, ball)); // built once, sent to everyone
+    for (const c of clients) {
+      if (c.catching) c.waiting.push(ball);
+      else if (ball.seq <= c.lastSent) continue;
+      else if (ball.seq === c.lastSent + 1) send(c, ball.seq, json);
+      else void catchUp(c); // a ball was skipped: fetch what is missing before going on
+    }
+  }
+
+  server.on("upgrade", async (req, socket, head) => {
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "", "http://localhost");
+    } catch {
+      return refuse(socket, "400 Bad Request", "Bad URL");
+    }
+
+    if (url.pathname !== "/ws") {
+      if (otherUpgrades) otherUpgrades(req, socket, head);
+      else if (server.listenerCount("upgrade") <= 1) socket.destroy();
+      return;
+    }
+
+    const matchId = url.searchParams.get("matchId") ?? "";
+    const rawSince = url.searchParams.get("since");
+    const since = rawSince === null || rawSince === "" ? 0 : Number(rawSince);
+    if (!/^[a-z0-9_-]{1,40}$/i.test(matchId)) return refuse(socket, "400 Bad Request", "matchId is required");
+    if (!Number.isInteger(since) || since < 0) return refuse(socket, "400 Bad Request", "since must be a whole number, 0 or more");
+
+    try {
+      if (!(await getMatch(matchId))) return refuse(socket, "404 Not Found", "Match not found");
+    } catch {
+      return refuse(socket, "503 Service Unavailable", "Try again shortly");
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      const client: Client = { ws, matchId, lastSent: since, catching: false, waiting: [], alive: true };
+
+      // Register FIRST, so a ball bowled during the replay is queued instead of lost.
+      let set = byMatch.get(matchId);
+      if (!set) byMatch.set(matchId, (set = new Set()));
+      set.add(client);
+
+      ws.on("pong", () => (client.alive = true));
+      ws.on("error", () => ws.terminate());
+      ws.on("close", () => {
+        set.delete(client);
+        if (set.size === 0 && byMatch.get(matchId) === set) byMatch.delete(matchId);
+      });
+
+      void catchUp(client);
+    });
+  });
+
+  // Drop connections that went silent (a phone that lost signal never says goodbye).
+  const heartbeat = setInterval(() => {
+    for (const clients of byMatch.values()) {
+      for (const c of clients) {
+        if (!c.alive) {
+          c.ws.terminate();
+          continue;
+        }
+        c.alive = false;
+        c.ws.ping();
+      }
+    }
+  }, HEARTBEAT_MS);
+
+  setBallPublisher(publish);
+
+  return {
+    connectionCount: () => [...byMatch.values()].reduce((n, s) => n + s.size, 0),
+    close: async () => {
+      clearInterval(heartbeat);
+      setBallPublisher(undefined);
+      for (const clients of byMatch.values()) for (const c of clients) c.ws.terminate();
+      byMatch.clear();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+    },
+  };
+}
