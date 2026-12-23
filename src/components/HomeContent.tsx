@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useAuth } from "./AuthProvider";
+import { Spinner } from "./ui/Spinner";
 
 export function HomeContent() {
   const { user, loading } = useAuth();
@@ -12,14 +13,14 @@ export function HomeContent() {
       <p className="muted">A live cricket match centre: ball-by-ball scores, predictions, chat and AI commentary.</p>
 
       {loading ? (
-        <p role="status">Loading…</p>
+        <Spinner label="Checking your login…" />
       ) : user ? (
         <>
           <p role="status">
             You are logged in as <strong>{user.name}</strong> ({user.email}) with the role{" "}
             <span className={`badge badge-${user.role}`}>{user.role}</span>.
           </p>
-          <p className="muted">The live match centre arrives in the next steps. Your login is working.</p>
+          <p className="muted">Pick a match below to follow it live.</p>
           {user.role === "admin" && (
             <Link href="/admin" className="btn btn-accent">
               Manage users

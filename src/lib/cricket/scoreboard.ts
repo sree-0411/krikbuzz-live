@@ -72,6 +72,27 @@ export function computeScoreboard(match: MatchInfo, balls: Ball[]): Scoreboard {
 }
 
 // Short text for a ball, like "4", "W", "Wd", "1nb", "2lb".
+// The same ball in words, for screen readers ("W" or "Wd" mean nothing read aloud).
+export function ballSpoken(b: Pick<Ball, "runs" | "extraType" | "extraRuns" | "isWicket">): string {
+  const runs = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
+  if (b.isWicket) return "wicket";
+  switch (b.extraType) {
+    case "wide":
+      return b.extraRuns > 1 ? `wide, ${runs(b.extraRuns)}` : "wide";
+    case "noball":
+      return b.runs > 0 ? `no ball, ${runs(b.runs)} off the bat` : "no ball";
+    case "bye":
+      return `${runs(b.extraRuns)}, byes`;
+    case "legbye":
+      return `${runs(b.extraRuns)}, leg byes`;
+    default:
+      if (b.runs === 0) return "dot ball";
+      if (b.runs === 4) return "four";
+      if (b.runs === 6) return "six";
+      return runs(b.runs);
+  }
+}
+
 export function ballLabel(b: Pick<Ball, "runs" | "extraType" | "extraRuns" | "isWicket">): string {
   if (b.isWicket) return "W";
   switch (b.extraType) {

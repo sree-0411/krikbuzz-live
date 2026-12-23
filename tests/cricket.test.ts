@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
-import { computeScoreboard, formatOvers, runRate, ballLabel } from "@/lib/cricket/scoreboard";
+import { computeScoreboard, formatOvers, runRate, ballLabel, ballSpoken } from "@/lib/cricket/scoreboard";
 import { applyBall, currentInnings, nextInningsState, replayInnings, startInnings } from "@/lib/cricket/state";
 import { generateBall, seededRng } from "@/server/simulator/generate";
 
@@ -234,5 +234,23 @@ describe("merging balls on a phone", () => {
     const { mergeBalls } = await import("@/lib/cricket/merge");
     const merged = mergeBalls([mk(1, 1), mk(2, 2)], [mk(3, 3)]);
     expect(merged.map((b) => b.innings)).toEqual([2, 3]);
+  });
+});
+
+describe("ball chips read aloud", () => {
+  const ball = (o: Partial<{ runs: number; extraType: "wide" | "noball" | "bye" | "legbye" | null; extraRuns: number; isWicket: boolean }>) => ({
+    runs: 0, extraType: null, extraRuns: 0, isWicket: false, ...o,
+  });
+  it("says each kind of ball in words", () => {
+    expect(ballSpoken(ball({}))).toBe("dot ball");
+    expect(ballSpoken(ball({ runs: 1 }))).toBe("1 run");
+    expect(ballSpoken(ball({ runs: 2 }))).toBe("2 runs");
+    expect(ballSpoken(ball({ runs: 4 }))).toBe("four");
+    expect(ballSpoken(ball({ runs: 6 }))).toBe("six");
+    expect(ballSpoken(ball({ isWicket: true }))).toBe("wicket");
+    expect(ballSpoken(ball({ extraType: "wide", extraRuns: 1 }))).toBe("wide");
+    expect(ballSpoken(ball({ extraType: "wide", extraRuns: 5 }))).toBe("wide, 5 runs");
+    expect(ballSpoken(ball({ extraType: "noball", extraRuns: 1, runs: 4 }))).toBe("no ball, 4 runs off the bat");
+    expect(ballSpoken(ball({ extraType: "legbye", extraRuns: 2 }))).toBe("2 runs, leg byes");
   });
 });

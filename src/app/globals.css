@@ -195,3 +195,12 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .replies .a { margin: 0.15rem 0 0; }
 .highlights { margin: 0.5rem 0; padding-left: 1.2rem; }
 .highlights li { margin: 0.25rem 0; }
+
+/* spinner for loading states */
+.spinner-row { display: flex; align-items: center; gap: 0.6rem; margin: 0; color: var(--muted); font-weight: 600; }
+.spinner {
+  width: 1.25rem; height: 1.25rem; flex: none;
+  border: 3px solid var(--border); border-top-color: var(--navy);
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }

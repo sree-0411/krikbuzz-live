@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ApiClientError, apiFetch } from "@/lib/api";
 import { useAuth, type User } from "./AuthProvider";
+import { Spinner } from "./ui/Spinner";
 
 type Status = "loading" | "ready" | "error";
 
@@ -52,7 +53,7 @@ export function AdminPanel() {
     }
   }
 
-  if (loading) return <p role="status">Loading…</p>;
+  if (loading) return <Spinner label="Checking your login…" />;
   if (!user) {
     return (
       <div className="card">
@@ -82,7 +83,7 @@ export function AdminPanel() {
         {message?.text}
       </div>
 
-      {status === "loading" && <p role="status">Loading users…</p>}
+      {status === "loading" && <Spinner label="Loading users…" />}
       {status === "error" && (
         <button type="button" className="btn" onClick={() => {
             setStatus("loading");

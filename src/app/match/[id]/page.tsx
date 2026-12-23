@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { MatchCentre } from "@/components/MatchCentre";
+import { Spinner } from "@/components/ui/Spinner";
 
 export const metadata: Metadata = { title: "Match centre · Krikbuzz Live" };
 
@@ -12,7 +13,7 @@ async function Loader({ params }: { params: Promise<{ id: string }> }) {
 
 export default function MatchPage(props: PageProps<"/match/[id]">) {
   return (
-    <Suspense fallback={<p role="status">Loading…</p>}>
+    <Suspense fallback={<Spinner label="Loading the match…" className="card" />}>
       <Loader params={props.params} />
     </Suspense>
   );
