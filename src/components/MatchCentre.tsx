@@ -2,17 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, apiFetch } from "@/lib/api";
-import { computeScoreboard, ballLabel } from "@/lib/cricket/scoreboard";
+import { computeScoreboard, ballLabel, ballSpoken } from "@/lib/cricket/scoreboard";
 import { mergeBalls } from "@/lib/cricket/merge";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
+import { useOnline } from "@/lib/useOnline";
 import { AskBox } from "./AskBox";
 import { ChatPanel } from "./ChatPanel";
 import { LeaderboardPanel } from "./LeaderboardPanel";
 import { PredictionsPanel } from "./PredictionsPanel";
 import { SimulatePanel } from "./SimulatePanel";
 import { SummaryPanel } from "./SummaryPanel";
+import { Spinner } from "./ui/Spinner";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
 type MatchMeta = MatchInfo & { status: string };
@@ -43,6 +45,7 @@ export function MatchCentre({ id }: { id: string }) {
   const [boardError, setBoardError] = useState<string | null>(null);
   const [boardVersion, setBoardVersion] = useState(0); // bumps whenever new standings arrive
   const [chat, setChat] = useState<ChatMessage[] | null>(null);
+  const online = useOnline();
   const connection = useRef<LiveMatchConnection | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -163,11 +166,13 @@ export function MatchCentre({ id }: { id: string }) {
   }
   if (!data) {
     return (
-      <div className="card skeleton" role="status" aria-label="Loading the match">
-        <div className="skeleton-line wide" />
-        <div className="skeleton-line" />
-        <div className="skeleton-line" />
-        <span className="sr-only">Loading the match…</span>
+      <div className="card">
+        <Spinner label="Loading the match…" />
+        <div className="skeleton" aria-hidden="true">
+          <div className="skeleton-line wide" />
+          <div className="skeleton-line" />
+          <div className="skeleton-line" />
+        </div>
       </div>
     );
   }
@@ -181,7 +186,12 @@ export function MatchCentre({ id }: { id: string }) {
 
   return (
     <>
-      {status === "reconnecting" && (
+      {!online && (
+        <p className="alert" role="status">
+          You are offline. Showing the last saved scorecard; it updates by itself when you are back online.
+        </p>
+      )}
+      {online && status === "reconnecting" && (
         <p className="alert" role="status">
           Connection lost. Reconnecting… we will fill in every ball you missed.
         </p>
@@ -198,8 +208,8 @@ export function MatchCentre({ id }: { id: string }) {
             {match.teamA} vs {match.teamB}
           </h1>
           <span className="badges">
-            <span className={`badge ${status === "live" ? "badge-ok" : "badge-wait"}`}>
-              {status === "live" ? "Connected" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+            <span className={`badge ${online && status === "live" ? "badge-ok" : "badge-wait"}`}>
+              {!online ? "Offline" : status === "live" ? "Connected" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
             </span>
             <span className={`badge ${match.status === "live" ? "badge-live" : "badge-fan"}`}>{match.status}</span>
           </span>
@@ -252,7 +262,8 @@ export function MatchCentre({ id }: { id: string }) {
           <ol className="chips" aria-label="Balls this over">
             {thisOver.map((b) => (
               <li key={b.seq} className={`chip ${chipClass(b)}`}>
-                {ballLabel(b)}
+                <span aria-hidden="true">{ballLabel(b)}</span>
+                <span className="sr-only">{ballSpoken(b)}</span>
               </li>
             ))}
           </ol>
@@ -273,7 +284,10 @@ export function MatchCentre({ id }: { id: string }) {
                 <span className="ball-no">
                   {b.over}.{b.ballInOver}
                 </span>
-                <span className={`chip ${chipClass(b)}`}>{ballLabel(b)}</span>
+                <span className={`chip ${chipClass(b)}`}>
+                  <span aria-hidden="true">{ballLabel(b)}</span>
+                  <span className="sr-only">{ballSpoken(b)}</span>
+                </span>
                 <span>
                   {b.bowler} to {b.batsman}
                   {b.isWicket && b.wicketKind ? `, OUT (${b.wicketKind})` : ""}
