@@ -16,7 +16,9 @@ Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 | M5 Fan chat, rate limit, moderation | Done: word list, a pre-trained toxicity model, and an optional language model for borderline messages |
 | M6 AI commentary and "Ask the match" | Done: built-in commentary on every ball, optional AI upgrade; answers computed from the stored balls |
 | G2 Innings summary with 3 highlights | Done |
-| M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | In progress, built with each screen |
+| M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | Done: spinners while loading, empty and error states with retry, labelled forms, visible keyboard focus, a skip link, ball chips read aloud in words |
+| Bonus: offline scorecard (installable PWA) | Done: the last scorecard, leaderboard, summary and chat stay readable with no network |
+| G1 Several servers with Redis | Not built. The rate limiter and the announcements sit behind small interfaces so Redis can be added (see below) |
 
 ## Tech stack
 
@@ -63,6 +65,7 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `npm run models` | Download the toxicity model (also done by `npm run build`; never fails the build) |
 | `RUN_MODEL_TESTS=1 npm test` | Also run the tests that use the real toxicity model (needs the download) |
 | `npm run migrate` | Create or update the tables only |
+| `node scripts/make-icons.mjs` | Redraw the app icons in `public/icons/` |
 
 ## API
 
@@ -126,9 +129,8 @@ The leaderboard is just the sum of points per fan, and a fresh top 10 is pushed 
 
 **Chat.** A message goes through, in order: login (401), rate limit (429), format (400), moderation (422), then it is saved and pushed to everyone watching the match.
 The rate limiter (`src/server/chat/rateLimit.ts`) remembers each fan's last allowed messages and refuses a 6th within 10 seconds. It sits behind a small interface so a shared store (Redis) can replace the in-memory one when the app runs on several servers.
-Moderation (`src/server/chat/moderation.ts`) runs a list of layers and stops at the first that objects; today there is one layer, a word list that understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck`, and that only blocks mild insults ("idiot") when aimed at someone ("you idiot").
-A refused message is never saved or shown to anyone.
-Three layers run in order and the first to object wins: the word list, then a small pre-trained toxicity model (MiniLM, about 23 MB, a few milliseconds a message, loaded in the background by the server),
+Moderation (`src/server/chat/moderation.ts`) runs a list of layers and stops at the first that objects. A refused message is never saved or shown to anyone.
+There are three layers: the word list, which understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck` and only blocks mild insults ("idiot") when aimed at someone ("you idiot"); then a small pre-trained toxicity model (MiniLM, about 23 MB, a few milliseconds a message, loaded in the background by the server),
 then, only for messages the model finds borderline, a hosted language model. Every layer after the first fails open (model still loading, too slow, no API key, quota used up), so a problem with the AI can never stop the chat; the word list always protects it.
 The word list catches what the model misses (Hinglish abuse, for example) and the model catches what the word list misses (insults with no listed word).
 
@@ -154,6 +156,22 @@ Because nothing is held in memory, a server restart loses nothing.
 **Roles are enforced on the server.** The JWT carries the role, but admin routes re-read the role from the database,
 so a demoted admin loses power immediately even with an old token.
 
+**Offline scorecard (PWA).** The app can be installed to a phone's home screen (`src/app/manifest.ts`, icons drawn by `scripts/make-icons.mjs`).
+A service worker (`public/sw.js`, production builds only) keeps a copy of the pages, scripts and public match data a fan has opened, so with no network
+the match page still shows the last scorecard, leaderboard, summary and chat, with an "offline" banner; a page never opened shows a small offline page.
+It never stores anything sent with a login token, any POST, or the live catch-up (`balls?since=`), which must fail for real when offline so the connection
+knows to reconnect. When the network returns, the live line reconnects and fills in every missed ball as usual.
+
+## What breaks first at 100,000 fans
+
+Today everything runs as one server process. In the order things would give way:
+
+1. **Open connections on one server.** Each fan holds a WebSocket. One Node process can hold tens of thousands, but memory, file handles and the time to write each ball to every socket grow with every fan. Fix: run several servers behind the load balancer and share announcements between them through Redis publish/subscribe, so a ball saved by one server reaches fans on all of them. The hub already receives balls through one doorway (`publishBall`), which is where Redis plugs in.
+2. **Everyone reconnecting at once.** After a deploy or a network blip, every phone asks for its missed balls together. Retries already back off with a random delay; at this size the replay would also read from a cache of recent balls instead of the database.
+3. **The database.** Every page open reads the snapshot, and every chat message and prediction is a write. Fix: cache the snapshot and leaderboard for a second or two (they are the same for everyone), add read replicas, and batch leaderboard updates.
+4. **Per-server state.** The chat rate limit lives in each server's memory, so with two servers a fan could send 5 messages to each. It sits behind an interface (`RateLimiter`) so a Redis counter can replace it. The simulator must run on only one server (or hold a database lock), or two servers would bowl the same ball; the unique `(match, seq)` rule already refuses the duplicate.
+5. **AI quotas.** Commentary is made once per ball, never per fan, and Ask the match answers from the data without a model. Only the optional model calls would need a paid quota.
+
 ## Project layout
 
 ```
@@ -172,6 +190,7 @@ src/server/ai/            language-model client, toxicity model, commentary, ask
 src/lib/commentary.ts     the built-in commentary line for a ball
 src/lib/predictions.ts    prediction rules (buckets, points, which over is open)
 src/lib/liveMatch.ts      the phone side: connect, catch up, retry
+public/sw.js              the offline helper (service worker)
 src/server/db/            connection and table definitions
 tests/                    contract and unit tests
 ```
