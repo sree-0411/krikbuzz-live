@@ -1,6 +1,6 @@
 import { currentInnings, nextInningsState } from "@/lib/cricket/state";
 import type { Ball } from "@/lib/cricket/types";
-import { getMatch, insertBall, recentBalls, setMatchStatus } from "../matches/repo";
+import { getMatch, insertBall, recentBalls, setMatchStatus, trimOldGames } from "../matches/repo";
 import { generateBall, type Rng } from "./generate";
 import { publishBall } from "../realtime/publish";
 import { afterBallSaved } from "../predictions/service";
@@ -32,6 +32,11 @@ export async function bowlNextBall(matchId: string, rng: Rng = Math.random): Pro
   // Saved first, then announced: a fan can never be told about a ball that is not stored.
   if (ball) {
     publishBall(matchId, ball);
+    // The first ball of a new game in a looping match: the game before last is no longer needed.
+    const newGame = ball.innings % 2 === 1 && !balls.some((b) => b.innings === ball.innings);
+    if (match.looping && newGame && ball.innings >= 5) {
+      await trimOldGames(matchId).catch((err) => console.error("[simulator] trimming old games failed:", err));
+    }
     enrichCommentary(matchId, ball); // background: a nicer AI line for notable balls, if a key is configured
     // Then, if an over just ended, score the fans' predictions (this never blocks or breaks the feed).
     await afterBallSaved(match, state, ball);

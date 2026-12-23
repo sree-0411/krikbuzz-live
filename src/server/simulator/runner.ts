@@ -1,4 +1,5 @@
 import { getPool, migrate } from "../db/pool";
+import { trimOldGames } from "../matches/repo";
 import { bowlNextBall } from "./service";
 
 const TICK_MS = 3000; // one ball every 3 seconds
@@ -13,6 +14,9 @@ export async function ensureDemoMatch(): Promise<void> {
      VALUES ('demo', 'India', 'Australia', 'live', true)
      ON CONFLICT (id) DO UPDATE SET looping = true, status = 'live'`,
   );
+  // Clear out games older than the previous one (for a database that ran before trimming existed).
+  const removed = await trimOldGames("demo");
+  if (removed > 0) console.log(`[simulator] removed ${removed} balls from old demo games`);
 }
 
 // Starts the loop that keeps every looping live match moving, one ball per tick.

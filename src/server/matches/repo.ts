@@ -104,6 +104,24 @@ export async function recentBalls(matchId: string): Promise<Ball[]> {
   return rows.map(toBall);
 }
 
+// A looping match (the demo) plays game after game forever: innings 1-2 are game 1, 3-4 game 2, and so on.
+// Only the game being played and the one before it are kept; older games are deleted. This keeps the
+// database from growing forever, and keeps a fan who connects with since=0 from being sent hours of
+// old balls. Sequence numbers are untouched: they keep counting up, so `since` works exactly as before.
+// Returns how many balls were removed.
+export async function trimOldGames(matchId: string): Promise<number> {
+  const { rowCount } = await getPool().query(
+    `DELETE FROM balls
+     WHERE match_id = $1
+       AND innings < (
+         SELECT (CASE WHEN MAX(innings) % 2 = 1 THEN MAX(innings) ELSE MAX(innings) - 1 END) - 2
+         FROM balls WHERE match_id = $1
+       )`,
+    [matchId],
+  );
+  return rowCount ?? 0;
+}
+
 export async function lastSeq(matchId: string): Promise<number> {
   const { rows } = await getPool().query<{ seq: number | null }>(
     "SELECT MAX(seq) AS seq FROM balls WHERE match_id = $1",
