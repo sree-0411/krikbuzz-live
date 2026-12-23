@@ -6,8 +6,9 @@ import { ballsSince, getMatch, toApiBall } from "../matches/repo";
 import { setBallPublisher, setEventPublisher } from "./publish";
 
 const HEARTBEAT_MS = 30_000;
-const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind is dropped; it reconnects and catches up
-const BATCH = 1000;
+const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind on LIVE balls is dropped; it reconnects and catches up
+const BATCH = 500; // balls read from the database and sent per step of a replay
+const REPLAY_STALL_MS = 30_000; // a replay step the phone has not taken in this long: drop it
 
 interface Client {
   ws: WebSocket;
@@ -49,6 +50,33 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     c.lastSent = seq;
   }
 
+  // Sends one step of a replay and waits until the network has taken it. A slow phone is
+  // therefore sent the next step only when it is ready, instead of being dropped for
+  // falling behind. Resolves false if the fan is gone (or stalled for too long).
+  function sendReplayStep(c: Client, rows: Ball[]): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (c.ws.readyState !== WebSocket.OPEN) return resolve(false);
+      const stalled = setTimeout(() => {
+        c.ws.terminate();
+        resolve(false);
+      }, REPLAY_STALL_MS);
+      rows.forEach((b, i) => {
+        const last = i === rows.length - 1;
+        // the callback of the last message runs once everything before it has been handed to the network
+        c.ws.send(
+          JSON.stringify(toApiBall(c.matchId, b)),
+          last
+            ? (err) => {
+                clearTimeout(stalled);
+                resolve(!err);
+              }
+            : undefined,
+        );
+        c.lastSent = b.seq;
+      });
+    });
+  }
+
   // Brings one fan fully up to date, in order, with no gaps and no repeats.
   // Used when they first connect AND whenever we notice a ball was skipped.
   async function catchUp(c: Client): Promise<void> {
@@ -56,12 +84,15 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     c.catching = true;
     try {
       for (;;) {
-        // 1. everything stored after what they have
+        // 1. everything stored after what they have, one step at a time.
+        //    Stops the moment the fan is gone, so a dropped phone never leaves a replay running.
         for (;;) {
+          if (c.ws.readyState !== WebSocket.OPEN) return;
           const rows = await ballsSince(c.matchId, c.lastSent, BATCH);
-          for (const b of rows) send(c, b.seq, JSON.stringify(toApiBall(c.matchId, b)));
+          if (rows.length > 0 && !(await sendReplayStep(c, rows))) return;
           if (rows.length < BATCH) break;
         }
+        if (c.ws.readyState !== WebSocket.OPEN) return;
 
         // 2. balls that were published while we were busy. This part has no `await`,
         //    so nothing can slip in between "drain" and "stop catching up".

@@ -221,6 +221,61 @@ describe("a reconnecting fan gets every missed ball, in order, before live ones"
   });
 });
 
+// Stores `count` made-up balls quickly (straight into the database), as if the match had run for hours.
+async function storeHistory(count: number) {
+  await getPool().query(
+    `INSERT INTO balls (match_id, seq, innings, over, ball_in_over, batsman, bowler, runs,
+                        extra_type, extra_runs, is_legal, is_wicket, wicket_kind, commentary)
+     SELECT 'demo', n, 1, ((n - 1) / 6) % 20, ((n - 1) % 6) + 1, 'Batter', 'Bowler', 1,
+            NULL, 0, true, false, NULL, 'A long line of commentary, so each ball is a realistic size on the wire.'
+     FROM generate_series(1, $1) AS n`,
+    [count],
+  );
+}
+
+describe("a fan who asks for a long history", () => {
+  it("a slow phone joining with since=0 is sent everything, then live balls, and is not dropped", async () => {
+    await storeHistory(20_000); // several MB: far more than the 1 MB a live fan may fall behind
+    const fan = await connect("demo", 0);
+    // the phone stops reading for a while, as a slow network would
+    const socket = (fan.ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+    socket.pause();
+    await new Promise((r) => setTimeout(r, 1500));
+    socket.resume();
+
+    await until(() => fan.seqs.length >= 20_000, 20_000);
+    expect(fan.ws.readyState).toBe(WebSocket.OPEN);
+    expect(fan.seqs).toEqual(range(1, 20_000));
+
+    const live = await repo.insertBall("demo", {
+      innings: 1, over: 0, ballInOver: 1, batsman: "A", bowler: "B", runs: 4,
+      extraType: null, extraRuns: 0, isLegal: true, isWicket: false, wicketKind: null,
+    });
+    const { publishBall } = await import("@/server/realtime/publish");
+    publishBall("demo", live!);
+    await until(() => fan.seqs.at(-1) === 20_001);
+    expect(fan.seqs.length).toBe(20_001);
+  }, 40_000);
+
+  it("stops reading the database as soon as a fan leaves in the middle of a replay", async () => {
+    await storeHistory(20_000);
+    const spy = vi.spyOn(repo, "ballsSince");
+    try {
+      const fan = await connect("demo", 0);
+      fan.ws.terminate(); // gone at once, long before 20,000 balls could be sent
+      await until(() => hub.connectionCount() === 0);
+      await new Promise((r) => setTimeout(r, 500));
+      const callsSoon = spy.mock.calls.length;
+      await new Promise((r) => setTimeout(r, 500));
+      // an abandoned replay would keep reading the same balls forever
+      expect(spy.mock.calls.length).toBe(callsSoon);
+      expect(callsSoon).toBeLessThanOrEqual(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("bad connections are refused clearly", () => {
   function status(path: string): Promise<number> {
     return new Promise((resolve) => {
