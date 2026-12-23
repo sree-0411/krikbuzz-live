@@ -66,7 +66,7 @@ export function AskBox({ matchId }: { matchId: string }) {
 
       <div className="examples" role="group" aria-label="Example questions">
         {EXAMPLES.map((q) => (
-          <button key={q} type="button" className="btn btn-ghost small" disabled={busy} onClick={() => void ask(q)}>
+          <button key={q} type="button" className="btn btn-chip small" disabled={busy} onClick={() => void ask(q)}>
             {q}
           </button>
         ))}

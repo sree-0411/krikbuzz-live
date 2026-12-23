@@ -185,6 +185,9 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 /* ask the match, summary */
 .examples { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
 .examples .btn { min-height: 36px; padding: 0.3rem 0.7rem; font-weight: 600; }
+/* light suggestion button for white cards (btn-ghost is white text, meant for the dark header) */
+.btn-chip { background: #fff; color: var(--navy); border-color: var(--border); }
+.btn-chip:hover:not(:disabled) { background: #eef1f8; border-color: #9aa6bd; }
 .replies { list-style: none; margin: 0.75rem 0 0; padding: 0; }
 .replies li { padding: 0.6rem 0; border-top: 1px solid var(--border); }
 .replies li:first-child { border-top: 0; }
