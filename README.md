@@ -51,7 +51,9 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | The first admin, created by `npm run seed` |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google OAuth Client ID (public, not a secret). Leave empty to hide the Google button |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | Optional. Without them the app still works fully, using built-in commentary and answers. With one, notable balls get a nicer commentary line, borderline chat messages get a second opinion, rephrased questions are understood and the innings recap is written by the model |
-| `GEMINI_MODEL`, `GROQ_MODEL`, `LLM_PROVIDER`, `LLM_MAX_PER_MIN` | Optional tuning: model names, which provider goes first, and the cap on model calls per minute (default 10) |
+| `GEMINI_MODEL`, `GROQ_MODEL`, `LLM_PROVIDER`, `MODERATION_PROVIDER` | Optional: model names, which provider goes first for commentary and questions, and which goes first for chat moderation (default Groq, the faster one) |
+| `LLM_MAX_PER_MIN`, `GEMINI_MAX_PER_MIN`, `GROQ_MAX_PER_MIN` | Optional: the cap on model calls per minute, for all providers or for one (default 10). Background work (commentary, re-checks) may use only half of it, so chat moderation always has room |
+| `MODERATION_MODEL_TIMEOUT_MS` | Optional: how long the toxicity model may take before the message is let through (default 1200) |
 | `MODEL_CACHE_DIR`, `DISABLE_TOXICITY_MODEL` | Optional: where the toxicity model files are kept (default `.models/`), or `1` to skip loading it |
 
 ### Scripts
@@ -63,7 +65,7 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `npm test` | Run all tests |
 | `npm run seed` | Create tables, the demo match and the first admin (safe to repeat) |
 | `npm run models` | Download the toxicity model (also done by `npm run build`; never fails the build) |
-| `RUN_MODEL_TESTS=1 npm test` | Also run the tests that use the real toxicity model (needs the download) |
+| `RUN_MODEL_TESTS=1 npm test` | Also run the tests that use the real toxicity model (needs the download), including a 75-message test set that must not wrongly block any normal message |
 | `npm run migrate` | Create or update the tables only |
 | `node scripts/make-icons.mjs` | Redraw the app icons in `public/icons/` |
 
@@ -87,7 +89,7 @@ Errors always look like `{ "error": "message" }`.
 | `POST /api/matches/:id/predictions` `{innings,over,bucket}` | logged in | Guess an over's runs: `0-5`, `6-10` or `11+`. Overs count from 0. 201, or 409 if already guessed or the over has started |
 | `GET /api/matches/:id/predictions` | logged in | My own guesses and their points |
 | `GET /api/matches/:id/leaderboard?limit=` | anyone | `{ leaderboard: [{ rank, userId, name, points, scored, predictions }] }`, names only, no emails |
-| `POST /api/matches/:id/chat` `{text}` | logged in | 201 `{ message }`. 429 past 5 messages per 10 s (with `Retry-After`), 422 if abusive, 400 if empty or over 500 characters |
+| `POST /api/matches/:id/chat` `{text}` | logged in | 201 `{ message }`. 429 past 5 messages per 10 s (with `Retry-After`), 422 if abusive (always, even for a muted fan), 403 with `Retry-After` if the fan is muted for repeated abuse, 400 if empty or over 500 characters |
 | `GET /api/matches/:id/chat?limit=` | anyone | The latest messages, oldest first |
 | `POST /api/matches/:id/ask` `{question}` | anyone | `{ answer, intent, answered }`. 200 even when it cannot answer (`answered: false`, "I can't answer that..."). 429 past 20 questions a minute |
 | `GET /api/matches/:id/summary?innings=` | anyone | Recap of a finished innings: `{ summary: { team, runs, wickets, overs, result, highlights: [3 lines], text, source } }`. Without `innings`, the latest finished one. 404 if none, 409 if still being played |
@@ -97,7 +99,7 @@ Errors always look like `{ "error": "message" }`.
 `ws://<host>/ws?matchId=<id>&since=<seq>` (use `wss://` on https). `since` is the last ball the fan already has (default 0).
 Balls are JSON: `{ "type": "ball", "seq": 42, "matchId": "demo", ... }`, with `seq` always increasing by exactly 1.
 Two other message types share the line, and they carry no `seq`, so a client that only wants balls can skip anything whose `type` is not `"ball"`:
-`{ "type": "chat", "id", "name", "text", "createdAt", ... }` when someone posts, `{ "type": "leaderboard", "leaderboard": [top 10] }` when an over has been scored, and `{ "type": "commentary", "seq", "commentary" }` when the AI has improved the line of a ball that went out a moment ago.
+`{ "type": "chat", "id", "name", "text", "createdAt", ... }` when someone posts, `{ "type": "leaderboard", "leaderboard": [top 10] }` when an over has been scored, and `{ "type": "commentary", "seq", "commentary" }` when the AI has improved the line of a ball that went out a moment ago, and `{ "type": "chat_deleted", "matchId", "id" }` when a message that was let through is found abusive on a second look and removed.
 Bad requests are refused before connecting: 400 (bad `matchId` or `since`), 404 (unknown match).
 
 ## How it works
@@ -129,10 +131,16 @@ The leaderboard is just the sum of points per fan, and a fresh top 10 is pushed 
 
 **Chat.** A message goes through, in order: login (401), rate limit (429), format (400), moderation (422), then it is saved and pushed to everyone watching the match.
 The rate limiter (`src/server/chat/rateLimit.ts`) remembers each fan's last allowed messages and refuses a 6th within 10 seconds. It sits behind a small interface so a shared store (Redis) can replace the in-memory one when the app runs on several servers.
-Moderation (`src/server/chat/moderation.ts`) runs a list of layers and stops at the first that objects. A refused message is never saved or shown to anyone.
-There are three layers: the word list, which understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck` and only blocks mild insults ("idiot") when aimed at someone ("you idiot"); then a small pre-trained toxicity model (MiniLM, about 23 MB, a few milliseconds a message, loaded in the background by the server),
-then, only for messages the model finds borderline, a hosted language model. Every layer after the first fails open (model still loading, too slow, no API key, quota used up), so a problem with the AI can never stop the chat; the word list always protects it.
-The word list catches what the model misses (Hinglish abuse, for example) and the model catches what the word list misses (insults with no listed word).
+Moderation (`src/server/chat/moderation.ts`) is built to be fast for almost every message and to keep the 422 promise even when the AI is down. A refused message is never saved or shown to anyone. In order:
+
+1. **Word list** (under 1 ms). Understands spellings like `f*ck`, `sh1t`, `f u c k`, `fuuuck`; blocks mild insults ("idiot") only when aimed at someone ("you idiot"); blocks wishing harm on a person ("god should make him handicapped"); and joins a fan's last few messages so abuse split into pieces is caught.
+2. **Decision cache**: the same text seen in the last 60 seconds reuses its verdict, so a copy-paste flood costs nothing.
+3. **Toxicity model** (MiniLM, about 23 MB, a few milliseconds, loaded in the background). A score of 0.90 or more blocks; under 0.40 allows; in between the message is "unsure". The 0.90 bar was chosen on a 75-message test set: at 0.85 the model wrongly blocked normal fan anger ("What a stupid shot, he should have left that").
+4. **Language model, only for unsure messages** (Groq first, then Gemini). It gets the message plus the last few chat lines and must reply in strict JSON. It has 1.2 seconds. Several unsure messages arriving together are sent in one request (up to 20). Each fan may use it at most once every 30 seconds, and not at all after a recent block, so one person cannot drain the free quota.
+5. **When there is no answer** (no key, quota used up, too slow): unsure messages scoring 0.75 or more are blocked; lower ones are posted and checked again in the background when the budget allows. If that second look finds abuse, the message is deleted and every fan gets `chat_deleted`.
+
+Each block is a strike. Five strikes in 10 minutes mute the fan for 60 seconds (403 for their normal messages; abuse still gets 422). Every language-model decision is logged in `moderation_reviews`, with a flag when it disagrees with the toxicity model, as material for improving the rules later.
+A test fires 50 fans' worth of chat (40 normal, 10 abusive) at a fake language model with a tiny quota and checks that nothing is slow, the quota is respected, and abuse still gets 422 after the quota is gone.
 
 **Commentary.** Every ball is saved with a built-in line written from that ball's own row (`src/lib/commentary.ts`), so the line is there the instant the ball goes out and the live feed never waits for an AI.
 For notable balls (wickets, boundaries, the last ball of an over) a language model is then asked, in the background, for a nicer line. It is shown only if it passes checks: one line, no numbers at all, and no contradiction of the ball
