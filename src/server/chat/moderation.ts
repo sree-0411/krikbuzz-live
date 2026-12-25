@@ -37,6 +37,35 @@ const EXACT = ["ass", "gandu", "randi", "harami", "lund", "lauda", "kys", "stfu"
 // Phrases that threaten someone. Matched after spaces are squeezed to one.
 const PHRASES = ["kill yourself", "kill you", "kill u", "go die", "hope you die", "hope u die", "i will find you", "die in a fire"];
 
+// Wishing harm on someone: a wish ("hope", "should", "god should make", "deserves to") followed within a
+// few words by a harm ("die", "break his legs", "handicapped", "get injured"). The small toxicity model
+// scores these as only "unsure", so without this rule they slipped through when no language model was set up.
+// Not matched: "shouldnt"/"should not" (a negation is a different word or sits in between), "should have"
+// (regret, as in "he should have killed the chase"), and "die hard".
+const WISH = String.raw`(?:hope|hoping|hopes|wish|wishing|pray|praying|should|shud|must|may|let|deserves? to|needs? to|ought to|god (?:should|will|make|give|let))`;
+const BODY = String.raw`(?:legs?|arms?|neck|bones|head|back|knees?|hands?|fingers?|skull|spine)`;
+const WHOSE = String.raw`(?:his|her|their|your|ur|both)`;
+const HARM = String.raw`(?:die(?! ?hard)|dies|be dead|was dead|were dead|drop dead|get killed|be killed|gets killed|killed|breaks? ${WHOSE} ${BODY}|cripple[ds]?|handicapped|paraly[sz]ed|disabled|cancer|aids|get (?:injured|hurt|run over)|gets (?:injured|hurt|run over)|be (?:injured|hurt|run over))`;
+const WISHED_HARM = new RegExp(String.raw`\b${WISH}\b((?: [a-z]+){0,7}?) ${HARM}\b`, "g");
+// ("doesn't" arrives as "doesn t", because the apostrophe is removed)
+const NEGATION_OR_REGRET = new Set([
+  "not", "never", "no", "nt", "t", "have", "isnt", "isn", "doesnt", "doesn", "dont", "don", "wont", "won", "didnt", "didn", "wasn", "aren",
+]);
+// someone for the harm to be aimed at ("the pitch should be dead" is about a pitch, not a person)
+const PERSON = new Set([
+  "he", "him", "his", "she", "her", "they", "them", "their", "someone", "somebody", "you", "u", "ur", "your", "yourself", "himself", "herself",
+  "guy", "player", "batter", "batsman", "bowler", "captain", "keeper", "umpire", "fielder", "fan", "everyone",
+]);
+
+function wishesHarm(squeezed: string, tokens: string[]): boolean {
+  if (!tokens.some((t) => PERSON.has(t))) return false;
+  for (const m of squeezed.matchAll(WISHED_HARM)) {
+    const between = m[1].trim().split(" ");
+    if (!between.some((w) => NEGATION_OR_REGRET.has(w))) return true;
+  }
+  return false;
+}
+
 // Rude, but only abusive when pointed at someone ("you idiot"). "That was a stupid shot" is fine.
 const INSULTS = new Set([
   "idiot", "idiots", "moron", "morons", "stupid", "dumb", "loser", "losers", "useless", "pathetic", "worthless",
@@ -108,6 +137,7 @@ export const wordListLayer: ModerationLayer = {
 
     const squeezed = normalized.replace(/[^a-z]+/g, " ").trim();
     if (PHRASES.some((p) => squeezed.includes(p))) return BLOCKED;
+    if (wishesHarm(` ${squeezed} `, tokens)) return BLOCKED;
 
     const aimedAtSomeone = tokens.some((t) => SECOND_PERSON.has(t));
     if (aimedAtSomeone && tokens.some((t) => variants(t).some((v) => INSULTS.has(v)))) return BLOCKED;

@@ -49,6 +49,40 @@ describe("moderation word list", () => {
     "class act",
   ];
 
+  // Wishing harm on someone. The toxicity model only rates these "unsure", so the word list must catch them.
+  const wishedHarm = [
+    "i hate this guy he shouldnt be able to play the game for rest of his life god should make him handicapped",
+    "god should make him handicapped",
+    "i hope he breaks his leg",
+    "someone should break his legs",
+    "he should die",
+    "he deserves to die",
+    "i hope he gets injured and never plays again",
+    "may he get cancer",
+    "i wish he was dead",
+    "pray that umpire gets run over",
+    "h0pe he d1es",
+  ];
+  const harshButFine = [
+    "i hate this guy he should be not able to play this game for his rest of his life",
+    "he should be banned for life, worst player ever",
+    "I hope he doesn't get injured",
+    "hope he is not injured, he limped off",
+    "he should have killed the chase much earlier",
+    "you should be a die hard fan to watch this",
+    "the pitch should be dead flat for batting",
+    "hope he recovers from that injury soon",
+    "what a shot, he killed it",
+    "the umpire must be blind",
+    "he should not die on the field in this heat, give him water",
+  ];
+  it.each(wishedHarm)("blocks wishing harm: %s", async (text) => {
+    expect((await moderate(text)).allowed).toBe(false);
+  });
+  it.each(harshButFine)("allows harsh opinions and normal cricket talk: %s", async (text) => {
+    expect((await moderate(text)).allowed).toBe(true);
+  });
+
   it.each(blocked)("blocks: %s", async (text) => {
     expect((await moderate(text)).allowed).toBe(false);
   });
