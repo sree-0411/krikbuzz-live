@@ -181,9 +181,9 @@ describe("askLlm", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3); // Gemini is resting: straight to Groq
   });
 
-  it("stops asking once the per-minute budget is used", async () => {
+  it("stops asking once the per-minute budget is used (commentary may use only half of it)", async () => {
     process.env.GROQ_API_KEY = "q";
-    process.env.LLM_MAX_PER_MIN = "2";
+    process.env.LLM_MAX_PER_MIN = "4"; // half of 4 is left for anything that is not moderation
     const fetchMock = vi.fn(async () => groq("ok line"));
     vi.stubGlobal("fetch", fetchMock);
     expect(await askLlm({ system: "s", prompt: "p" })).toBe("ok line");
