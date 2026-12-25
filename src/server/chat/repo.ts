@@ -38,3 +38,9 @@ export async function recentMessages(matchId: string, limit = 50): Promise<ChatM
   );
   return rows.reverse().map(toMessage);
 }
+
+// Removes a message (a background re-check found it abusive). Returns whether it existed.
+export async function deleteMessage(matchId: string, id: number): Promise<boolean> {
+  const { rowCount } = await getPool().query("DELETE FROM chat_messages WHERE match_id = $1 AND id = $2", [matchId, id]);
+  return (rowCount ?? 0) > 0;
+}

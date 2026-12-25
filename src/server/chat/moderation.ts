@@ -1,24 +1,34 @@
-import { llmModerationLayer } from "../ai/llmModeration";
-import { modelLayer } from "../ai/toxicity";
+import { judgeWithAi } from "../ai/llmModeration";
+import { llmConfigured } from "../ai/llm";
+import { STRICT_FALLBACK_BAR, scoreToxicity } from "../ai/toxicity";
+import { decisionCache } from "./decisionCache";
+import { chatMemory } from "./memory";
+import { logReview } from "./reviewLog";
 
-// Decides whether a chat message may be posted. It runs a list of "layers" in order and the first
-// layer that objects wins: a word list, a small pre-trained toxicity model, and an optional
-// language model that is only asked about borderline messages. Each smarter layer fails open
-// (no model, too slow, no key), so the chat keeps working with whatever is available.
-// `unsure` means "allowed, but only just": it wakes up layers marked onlyIfUnsure.
-export type Verdict = { allowed: true; unsure?: boolean } | { allowed: false; layer: string; reason: string };
+// Decides whether a chat message may be posted. Cheapest and surest first:
+//   1. word list (also across a fan's last few messages, for abuse split into pieces)   < 1 ms
+//   2. the same text decided in the last minute? reuse that decision                    0 ms
+//   3. toxicity model: clearly toxic -> block, clearly fine -> allow                     a few ms
+//   4. the model is unsure -> a language model decides, within 1.2 seconds
+//        - at most one language-model check per fan every 30 seconds, and none for a fan with a recent strike
+//        - no language-model answer (none allowed, none in time, or out of budget) -> a stricter local rule:
+//          block from STRICT_FALLBACK_BAR, otherwise allow and check again in the background (removed if abusive)
+// Obvious abuse is always caught without any AI, so the 422 answer never depends on a quota.
 
-export interface ModerationLayer {
-  name: string;
-  onlyIfUnsure?: boolean; // run only when an earlier layer found the message borderline (saves calls to paid or limited services)
-  check(text: string): Verdict | Promise<Verdict>;
+export type Verdict = { allowed: true } | { allowed: false; layer: string; reason: string };
+
+// What the chat route needs to know. `recheck` means "allowed for now, check again in the background".
+export type Decision = { allowed: true; recheck?: { score: number } } | { allowed: false; layer: string; reason: string };
+
+export interface ModerationContext {
+  userId?: string;
+  matchId?: string;
 }
 
-const BLOCKED: Verdict = {
-  allowed: false,
-  layer: "word-list",
-  reason: "That message looks abusive, so it was not posted. Please keep the chat friendly.",
-};
+const REASON = "That message looks abusive, so it was not posted. Please keep the chat friendly.";
+const block = (layer: string): Decision => ({ allowed: false, layer, reason: REASON });
+
+const BLOCKED: Verdict = { allowed: false, layer: "word-list", reason: REASON };
 
 // Strong abuse and slurs. A message is blocked if a word STARTS with one of these
 // (so "fucking" and "shitty" are caught). Only long, unmistakable stems go here: a short stem
@@ -127,9 +137,9 @@ function isBadToken(token: string): boolean {
   return false;
 }
 
-export const wordListLayer: ModerationLayer = {
+export const wordListLayer = {
   name: "word-list",
-  check(text) {
+  check(text: string): Verdict {
     const normalized = normalize(text);
     const tokens = tokenize(normalized);
 
@@ -146,16 +156,57 @@ export const wordListLayer: ModerationLayer = {
   },
 };
 
-// The layers, cheapest first: word list, then the toxicity model, then (only for borderline messages) a language model.
-export const defaultLayers: ModerationLayer[] = [wordListLayer, modelLayer, llmModerationLayer];
-
-export async function moderate(text: string, layers: ModerationLayer[] = defaultLayers): Promise<Verdict> {
-  let unsure = false;
-  for (const layer of layers) {
-    if (layer.onlyIfUnsure && !unsure) continue;
-    const verdict = await layer.check(text);
-    if (!verdict.allowed) return verdict;
-    if (verdict.unsure) unsure = true;
+// Abuse split over several messages: pieces of one word ("f" / "u" / "ck"), or a phrase cut in two
+// ("go kill" / "yourself"). Only the newest message is blocked: the earlier pieces were already posted.
+const PIECE_MAX = 6;
+function splitAcrossMessages(recent: string[], text: string): boolean {
+  if (recent.length === 0) return false;
+  const pieces: string[] = [];
+  for (const m of [...recent, text].reverse()) {
+    if (m.trim().length > PIECE_MAX) break;
+    pieces.unshift(m.trim());
   }
-  return { allowed: true };
+  if (pieces.length >= 2 && tokenize(normalize(pieces.join(""))).some(isBadToken)) return true;
+
+  const joined = normalize(`${recent[recent.length - 1]} ${text}`);
+  const squeezed = joined.replace(/[^a-z]+/g, " ").trim();
+  return PHRASES.some((p) => squeezed.includes(p)) || wishesHarm(` ${squeezed} `, tokenize(joined));
+}
+
+export async function moderate(text: string, ctx: ModerationContext = {}): Promise<Decision> {
+  const memory = chatMemory();
+  const cache = decisionCache();
+
+  // 1. word list
+  if (!wordListLayer.check(text).allowed) return block("word-list");
+  if (ctx.userId && splitAcrossMessages(memory.recentFromFan(ctx.userId), text)) return block("word-list");
+
+  // 2. decided recently?
+  const cached = cache.get(text);
+  if (cached) return cached.allowed ? { allowed: true } : block(cached.layer);
+
+  // 3. toxicity model (not loaded yet, or failed: the word list alone decides)
+  const judged = await scoreToxicity(text);
+  if (!judged) return { allowed: true };
+  if (judged.level === "block") {
+    cache.set(text, { allowed: false, layer: "model" });
+    return block("model");
+  }
+  if (judged.level === "ok" || !llmConfigured()) {
+    cache.set(text, { allowed: true }); // with no AI key at all, unsure messages are allowed as before
+    return { allowed: true };
+  }
+
+  // 4. the model is unsure
+  const mayAskAi = !ctx.userId || (!memory.hasRecentStrike(ctx.userId) && memory.takeAiCheck(ctx.userId));
+  if (mayAskAi) {
+    const outcome = await judgeWithAi({ text, recentChat: ctx.matchId ? memory.recentInMatch(ctx.matchId) : [] });
+    if ("label" in outcome) {
+      logReview({ ...ctx, text, modelScore: judged.score, aiLabel: outcome.label, aiTarget: outcome.target, source: "live" });
+      cache.set(text, outcome.label === "abuse" ? { allowed: false, layer: "ai" } : { allowed: true });
+      return outcome.label === "abuse" ? block("ai") : { allowed: true };
+    }
+  }
+  // no language model available in time: the stricter local rule
+  return judged.score >= STRICT_FALLBACK_BAR ? block("fallback") : { allowed: true, recheck: { score: judged.score } };
 }

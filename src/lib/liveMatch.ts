@@ -17,7 +17,7 @@ interface Options {
   onBalls: (balls: LiveBall[]) => void;
   // `caughtUp` is how many balls were missed during an outage, reported once things settle
   onStatus: (status: LiveStatus, caughtUp?: number) => void;
-  // chat messages, leaderboard updates and improved commentary (anything on the line that is not a ball)
+  // chat messages (and removals), leaderboard updates and improved commentary (anything on the line that is not a ball)
   onEvent?: (event: LiveEvent) => void;
 }
 
@@ -109,7 +109,7 @@ export class LiveMatchConnection {
       } catch {
         return;
       }
-      if (msg.type === "chat" || msg.type === "leaderboard" || msg.type === "commentary") {
+      if (msg.type === "chat" || msg.type === "leaderboard" || msg.type === "commentary" || msg.type === "chat_deleted") {
         // Deliberately NOT counted as activity: the watchdog watches for balls going quiet.
         this.o.onEvent?.(msg as LiveEvent);
         return;

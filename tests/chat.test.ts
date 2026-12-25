@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getPool } from "@/server/db/pool";
 import { POST as sendChat, GET as listChat } from "@/app/api/matches/[id]/chat/route";
 import { createSlidingWindowLimiter } from "@/server/chat/rateLimit";
-import { moderate, type ModerationLayer } from "@/server/chat/moderation";
+import { moderate } from "@/server/chat/moderation";
 import { createMatch, ctx, get, makeFan, post, resetMatches, resetUsers } from "./helpers";
 
 beforeEach(async () => {
@@ -89,16 +89,6 @@ describe("moderation word list", () => {
 
   it.each(allowed)("allows: %s", async (text) => {
     expect((await moderate(text)).allowed).toBe(true);
-  });
-
-  it("stops at the first layer that objects and skips the rest", async () => {
-    const calls: string[] = [];
-    const yes: ModerationLayer = { name: "yes", check: () => (calls.push("yes"), { allowed: true }) };
-    const no: ModerationLayer = { name: "no", check: () => (calls.push("no"), { allowed: false, layer: "no", reason: "nope" }) };
-    const never: ModerationLayer = { name: "never", check: () => (calls.push("never"), { allowed: true }) };
-    const verdict = await moderate("hello", [yes, no, never]);
-    expect(verdict).toEqual({ allowed: false, layer: "no", reason: "nope" });
-    expect(calls).toEqual(["yes", "no"]);
   });
 });
 

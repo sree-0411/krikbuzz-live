@@ -26,7 +26,7 @@ export async function resetUsers() {
 }
 
 export async function resetMatches() {
-  await getPool().query("TRUNCATE balls, predictions, chat_messages, matches CASCADE");
+  await getPool().query("TRUNCATE balls, predictions, chat_messages, moderation_reviews, matches CASCADE");
 }
 
 export async function createMatch(id: string, opts: { oversLimit?: number; looping?: boolean } = {}) {

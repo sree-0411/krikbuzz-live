@@ -24,4 +24,6 @@ export type ChatEvent = { type: "chat" } & ChatMessage;
 export type LeaderboardEvent = { type: "leaderboard"; matchId: string; leaderboard: LeaderboardEntry[] };
 // The AI's nicer line for a ball that already went out with its built-in line.
 export type CommentaryEvent = { type: "commentary"; matchId: string; seq: number; commentary: string };
-export type LiveEvent = ChatEvent | LeaderboardEvent | CommentaryEvent;
+// A chat message that was removed after it was posted (a background check found it abusive).
+export type ChatDeletedEvent = { type: "chat_deleted"; matchId: string; id: number };
+export type LiveEvent = ChatEvent | LeaderboardEvent | CommentaryEvent | ChatDeletedEvent;

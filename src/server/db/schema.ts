@@ -66,4 +66,19 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chat_match_idx ON chat_messages (match_id, id);
+
+-- Every decision the language model made on a message the toxicity model was unsure about, with the
+-- model's score next to it. Where they disagree is the data for retraining the small model later.
+CREATE TABLE IF NOT EXISTS moderation_reviews (
+  id          BIGSERIAL PRIMARY KEY,
+  match_id    TEXT,
+  user_id     UUID,
+  text        TEXT NOT NULL,
+  model_score REAL NOT NULL,
+  ai_label    TEXT NOT NULL,           -- abuse | allow
+  ai_target   TEXT,                    -- play | person | group | none
+  source      TEXT NOT NULL,           -- live | recheck
+  disagrees   BOOLEAN NOT NULL,        -- the model leaned one way, the language model decided the other
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;

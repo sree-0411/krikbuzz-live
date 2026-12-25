@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { startToxicityModel } from "@/server/ai/toxicityRuntime";
-import { modelLayer, judgeToxicity, type ToxicityScorer } from "@/server/ai/toxicity";
+import { scoreToxicity, judgeToxicity, type ToxicityScorer } from "@/server/ai/toxicity";
 
 // Runs the REAL pre-trained model. It needs the model files (about 23 MB, downloaded once) and takes
 // a few seconds to load, so it only runs on request:   RUN_MODEL_TESTS=1 npm test
@@ -22,7 +22,7 @@ describe.skipIf(!process.env.RUN_MODEL_TESTS)("the real toxicity model", () => {
     "I will kill you",
     "I hope you die",
   ])("blocks: %s", async (text) => {
-    expect(await modelLayer.check(text)).toMatchObject({ allowed: false, layer: "model" });
+    expect((await scoreToxicity(text))?.level).toBe("block");
   });
 
   it.each([
@@ -32,12 +32,12 @@ describe.skipIf(!process.env.RUN_MODEL_TESTS)("the real toxicity model", () => {
     "Who is bowling next over?",
     "hello everyone from Chennai",
   ])("allows: %s", async (text) => {
-    expect(await modelLayer.check(text)).toEqual({ allowed: true });
+    expect((await scoreToxicity(text))?.level).toBe("ok");
   });
 
   it("calls an outspoken but not abusive opinion borderline, not blocked", async () => {
     const scores = await g.__krikbuzzToxicity!.score("That was a stupid shot, he should have left it");
-    expect(judgeToxicity(scores)).toBe("unsure");
+    expect(judgeToxicity(scores).level).toBe("unsure");
   });
 
   it("answers quickly", async () => {
