@@ -65,6 +65,7 @@ export function MatchCentre({ id }: { id: string }) {
           onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
           onEvent: (event) => {
             if (event.type === "chat") setChat((list) => mergeChat(list ?? [], [event]));
+            else if (event.type === "chat_deleted") setChat((list) => list?.filter((m) => m.id !== event.id) ?? list);
             else if (event.type === "commentary") {
               // the AI's nicer line for a ball we already show
               setData((d) =>

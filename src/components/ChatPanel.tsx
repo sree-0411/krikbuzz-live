@@ -10,6 +10,8 @@ const MAX_LENGTH = 500;
 
 // The match chat room. New messages arrive over the live line (the parent passes them in);
 // sending goes over a normal request so the server can check the rate limit and moderation.
+// A sent message shows at once, greyed out ("Sending…"), and is replaced by the real one when the
+// server accepts it, or removed with the reason when it refuses it: the wait for checks is never felt.
 export function ChatPanel({
   matchId,
   messages,
@@ -21,21 +23,24 @@ export function ChatPanel({
 }) {
   const { user, token } = useAuth();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ key: number; text: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const nextKey = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
 
   // keep the newest message in view
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages?.length]);
+  }, [messages?.length, pending.length]);
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
+    if (!trimmed) return;
+    const key = nextKey.current++;
+    setPending((list) => [...list, { key, text: trimmed }]);
+    setText("");
     setError(null);
     try {
       const { message } = await apiFetch<{ message: ChatMessage }>(`/api/matches/${matchId}/chat`, {
@@ -43,12 +48,12 @@ export function ChatPanel({
         token,
       });
       onSent(message);
-      setText("");
     } catch (err) {
-      // 429 (too fast) and 422 (not allowed) come with a friendly sentence from the server
+      // 429 (too fast), 422 (not allowed) and 403 (muted) come with a friendly sentence from the server
       setError(err instanceof ApiClientError ? err.message : "Could not send your message");
+      setText((current) => current || trimmed); // give the text back so it can be edited or sent again
     } finally {
-      setBusy(false);
+      setPending((list) => list.filter((p) => p.key !== key));
     }
   }
 
@@ -62,7 +67,7 @@ export function ChatPanel({
           <div className="skeleton-line" />
           <span className="sr-only">Loading the chat…</span>
         </div>
-      ) : messages.length === 0 ? (
+      ) : messages.length === 0 && pending.length === 0 ? (
         <p className="muted">No messages yet. Say something about the match!</p>
       ) : (
         <ul className="chat-list" ref={listRef} role="log" aria-live="polite" aria-label="Match chat messages" tabIndex={0}>
@@ -73,6 +78,13 @@ export function ChatPanel({
                 {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
               <span className="chat-text">{m.text}</span>
+            </li>
+          ))}
+          {pending.map((p) => (
+            <li key={`pending-${p.key}`} className="chat-mine chat-pending">
+              <span className="chat-name">You</span>
+              <span className="chat-time muted small">Sending…</span>
+              <span className="chat-text">{p.text}</span>
             </li>
           ))}
         </ul>
@@ -92,8 +104,8 @@ export function ChatPanel({
             autoComplete="off"
             aria-describedby={error ? "chat-error" : undefined}
           />
-          <button type="submit" className="btn btn-accent" disabled={busy || text.trim() === ""}>
-            {busy ? "Sending…" : "Send"}
+          <button type="submit" className="btn btn-accent" disabled={text.trim() === ""}>
+            Send
           </button>
         </form>
       ) : (

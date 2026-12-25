@@ -204,3 +204,6 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
   border-radius: 50%; animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* a chat message on its way: shown at once, greyed until the server accepts it */
+.chat-pending { opacity: 0.6; }
