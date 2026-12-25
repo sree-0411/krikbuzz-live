@@ -55,7 +55,11 @@ describe("password and token basics", () => {
   it("round-trips a token and rejects a tampered one", async () => {
     const token = await signToken({ sub: "abc", role: "admin" });
     expect(await verifyToken(token)).toEqual({ sub: "abc", role: "admin" });
-    expect(await verifyToken(token.slice(0, -2) + "xx")).toBeNull();
+    // Change one character in the middle of the signature (the last characters
+    // of base64 can carry unused bits, so changing them is not always a change).
+    const i = token.lastIndexOf(".") + 10;
+    const tampered = token.slice(0, i) + (token[i] === "A" ? "B" : "A") + token.slice(i + 1);
+    expect(await verifyToken(tampered)).toBeNull();
     expect(await verifyToken("not-a-token")).toBeNull();
   });
 });
