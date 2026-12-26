@@ -45,6 +45,27 @@ Running locally, `npm run seed` creates the admin from `ADMIN_EMAIL` / `ADMIN_PA
 - **Auth**: bcrypt (salted) passwords, JWT bearer tokens, Google Identity Services
 - **Tests**: Vitest, against a separate `krikbuzz_test` database
 
+## AI tools used
+
+| Tool | Model | Used for |
+|---|---|---|
+| Claude Code (VS Code extension) | Claude Opus 5.5 (`claude-opus-5-5`) | Planning, writing code and tests, debugging, deployment checks |
+
+## AI usage log
+
+Tool: Claude Code (Claude Opus 5.5). I set the direction and requirements, Claude Code suggested designs and wrote the code and tests, and I tested every feature (browser, phone, live site) and decided what stayed.
+
+| What I asked for | What Claude Code suggested and wrote | What I decided |
+|---|---|---|
+| Next.js for front end and back end, a SQL database, my own models instead of only APIs, and the app built around one match so more can be added | Postgres, a custom Node server for WebSockets, a layered AI plan (local model first, language model only when needed) | Postgres on Railway, a demo match first, admin promotion as an extra |
+| JWT for roles, bcrypt with salt for passwords, Google sign-in, admins able to promote users | Auth routes, server-side role checks on every admin action, "the last admin cannot be demoted" | Tested login and signup in the screens; from then on every feature had to be testable from the front end |
+| A way to test a real network drop, a watchdog, and a live test on the deployed site and my phone | `seq`/`since` replay, back-off reconnect, a watchdog for silent drops, a live checking script | Found on my phone that the missed-ball count and the reconnect banner were wrong; had both fixed |
+| Asked how many balls the server keeps, and to delete old matches when a new one starts; leaderboard and chat to refresh every new match | Keep only the current and previous game, but never reset the ball numbers (reconnects depend on them) | Accepted keeping the numbers increasing; fresh leaderboard and chat every game |
+| Challenged that the toxicity model should understand meaning, not just words; asked what happens if 50 users message at once | A 75-message comparison of 5 local models and 2 language models; a layered design with quotas, a cache and a fallback | Chose to build all 7 steps after seeing the numbers |
+| Noticed the Groq usage spike; asked for a separate model for commentary and short commentary "at any cost" | Its own model per job, AI commentary only while someone watches, lines capped at 12 words | Approved, and kept Ask answers built only from match data |
+| A full UI redesign from my reference: cards side by side, Ask as a bottom-right pop-up, team scorecards and playing XI, animations; then chat more visible, as the fourth tab | Match centre, tabs, card layout, ball animations, chat tab and phone sheet | Iterated over several rounds until the layout was right |
+| Wicket alerts and voice Ask as the bonus | Web push with a service worker, browser speech recognition | Tested alerts on my phone; removed reading answers aloud, text only |
+
 ## Run it locally
 
 You need Node 20+ and Docker.
