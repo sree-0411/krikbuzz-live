@@ -19,6 +19,7 @@ interface Options {
   onStatus: (status: LiveStatus, caughtUp?: number) => void;
   // chat messages (and removals), leaderboard updates and improved commentary (anything on the line that is not a ball)
   onEvent?: (event: LiveEvent) => void;
+  presence?: boolean; // also ask for the "how many are watching" count
 }
 
 // Keeps a phone connected to a match.
@@ -81,7 +82,7 @@ export class LiveMatchConnection {
     if (this.blocked) return this.scheduleRetry(this.blockedUntil - Date.now() + 50);
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const url = `${proto}://${location.host}/ws?matchId=${encodeURIComponent(this.o.matchId)}&since=${this.lastSeq}`;
+    const url = `${proto}://${location.host}/ws?matchId=${encodeURIComponent(this.o.matchId)}&since=${this.lastSeq}${this.o.presence ? "&presence=1" : ""}`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -109,7 +110,7 @@ export class LiveMatchConnection {
       } catch {
         return;
       }
-      if (msg.type === "chat" || msg.type === "leaderboard" || msg.type === "commentary" || msg.type === "chat_deleted") {
+      if (msg.type && ["chat", "leaderboard", "commentary", "chat_deleted", "presence"].includes(msg.type)) {
         // Deliberately NOT counted as activity: the watchdog watches for balls going quiet.
         this.o.onEvent?.(msg as LiveEvent);
         return;
@@ -208,7 +209,8 @@ export class LiveMatchConnection {
       const { balls } = (await res.json()) as { balls: LiveBall[] };
       const fresh = this.receive(balls, false);
       if (open && this.ws === socket) {
-        if (fresh.length > 0) this.abandon(socket!); // balls existed that the live line never delivered: it is stale
+        if (fresh.length > 0)
+          this.abandon(socket!); // balls existed that the live line never delivered: it is stale
         else this.lastActivityAt = Date.now(); // genuinely quiet (between overs): look again later
       }
     } catch {

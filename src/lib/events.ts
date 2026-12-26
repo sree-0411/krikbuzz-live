@@ -26,4 +26,7 @@ export type LeaderboardEvent = { type: "leaderboard"; matchId: string; leaderboa
 export type CommentaryEvent = { type: "commentary"; matchId: string; seq: number; commentary: string };
 // A chat message that was removed after it was posted (a background check found it abusive).
 export type ChatDeletedEvent = { type: "chat_deleted"; matchId: string; id: number };
-export type LiveEvent = ChatEvent | LeaderboardEvent | CommentaryEvent | ChatDeletedEvent;
+// How many fans have the match open. Sent only to connections that ask for it (`&presence=1`),
+// so a client that expects nothing but balls never sees it.
+export type PresenceEvent = { type: "presence"; matchId: string; watchers: number };
+export type LiveEvent = ChatEvent | LeaderboardEvent | CommentaryEvent | ChatDeletedEvent | PresenceEvent;

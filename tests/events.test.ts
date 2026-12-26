@@ -39,9 +39,9 @@ afterEach(() => {
 type Msg = { type: string; seq?: number; [key: string]: unknown };
 
 // A pretend phone that writes down every message it gets.
-function connect(matchId: string): Promise<Msg[]> {
+function connect(matchId: string, extra = ""): Promise<Msg[]> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://localhost:${port}/ws?matchId=${matchId}`);
+    const ws = new WebSocket(`ws://localhost:${port}/ws?matchId=${matchId}${extra}`);
     open.push(ws);
     const got: Msg[] = [];
     ws.on("message", (d) => got.push(JSON.parse(d.toString())));
@@ -59,6 +59,26 @@ async function until(check: () => boolean, ms = 3000) {
 }
 const settle = () => new Promise((r) => setTimeout(r, 150));
 const ofType = (msgs: Msg[], type: string) => msgs.filter((m) => m.type === type);
+
+describe("how many fans are watching", () => {
+  it("goes only to connections that ask for it, as one message per change, and follows leaves", async () => {
+    const a = await connect("demo", "&presence=1");
+    const b = await connect("demo", "&presence=1");
+    const plain = await connect("demo"); // like a test client that expects nothing but balls
+    const elsewhere = await connect("other", "&presence=1");
+
+    await until(() => ofType(a, "presence").length > 0 && ofType(b, "presence").length > 0);
+    // three joins close together are sent as one count, not three
+    expect(ofType(a, "presence")).toEqual([{ type: "presence", matchId: "demo", watchers: 3 }]);
+    expect(ofType(b, "presence")).toEqual([{ type: "presence", matchId: "demo", watchers: 3 }]);
+    expect(plain).toEqual([]);
+    expect(ofType(elsewhere, "presence").at(-1)).toEqual({ type: "presence", matchId: "other", watchers: 1 });
+
+    open[2].close(); // the plain client leaves
+    await until(() => ofType(a, "presence").length === 2);
+    expect(ofType(a, "presence")[1]).toMatchObject({ watchers: 2 });
+  });
+});
 
 describe("chat over the live line", () => {
   it("reaches every fan in the match straight away, and nobody in another match", async () => {
@@ -96,8 +116,14 @@ describe("the live leaderboard", () => {
     const watcher = await connect("demo");
     const asha = await makeFan("Asha");
     const ravi = await makeFan("Ravi");
-    await predict(post("/api/matches/demo/predictions", { innings: 1, over: 0, bucket: "0-5" }, asha.token), ctx("demo"));
-    await predict(post("/api/matches/demo/predictions", { innings: 1, over: 0, bucket: "11+" }, ravi.token), ctx("demo"));
+    await predict(
+      post("/api/matches/demo/predictions", { innings: 1, over: 0, bucket: "0-5" }, asha.token),
+      ctx("demo"),
+    );
+    await predict(
+      post("/api/matches/demo/predictions", { innings: 1, over: 0, bucket: "11+" }, ravi.token),
+      ctx("demo"),
+    );
 
     const rng = seededRng(5);
     let last = null;
@@ -105,7 +131,10 @@ describe("the live leaderboard", () => {
     while (!(last?.isLegal && last.ballInOver === 6));
 
     await until(() => ofType(watcher, "leaderboard").length === 1);
-    const board = ofType(watcher, "leaderboard")[0] as unknown as { matchId: string; leaderboard: { name: string; points: number }[] };
+    const board = ofType(watcher, "leaderboard")[0] as unknown as {
+      matchId: string;
+      leaderboard: { name: string; points: number }[];
+    };
     expect(board.matchId).toBe("demo");
     expect(board.leaderboard.map((r) => r.name).sort()).toEqual(["Asha", "Ravi"]);
     // one of them is 10 or 3 or 0 points: the two guesses are 2 buckets apart, so they cannot both score 10

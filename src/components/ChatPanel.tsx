@@ -8,6 +8,7 @@ import { useAuth } from "./AuthProvider";
 
 const MAX_LENGTH = 500;
 const AVATAR_COLOURS = 6;
+const NEAR_BOTTOM_PX = 40; // closer than this to the end counts as "reading the newest messages"
 
 // The same name always gets the same avatar colour (decoration only: the name is always written next to it).
 function avatarOf(name: string): { initial: string; tone: number } {
@@ -22,27 +23,51 @@ const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-
 // sending goes over a normal request so the server can check the rate limit and moderation.
 // A sent message shows at once, greyed out ("Sending…"), and is replaced by the real one when the
 // server accepts it, or removed with the reason when it refuses it: the wait for checks is never felt.
+// The list follows new messages only while the fan is at the bottom; scrolled up to read, they get a
+// "new messages" button instead of being yanked away.
 export function ChatPanel({
   matchId,
   messages,
   onSent,
+  watchers,
+  onClose,
+  inputRef,
 }: {
   matchId: string;
   messages: ChatMessage[] | null; // null until the history has loaded
   onSent: (message: ChatMessage) => void;
+  watchers: number | null; // fans with the match open, when known
+  onClose?: () => void; // shown as a close button when the chat is a pop-up sheet (phones)
+  inputRef?: React.RefObject<HTMLInputElement | null>;
 }) {
   const { user, token } = useAuth();
   const [text, setText] = useState("");
   const [pending, setPending] = useState<{ key: number; text: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [seen, setSeen] = useState(0); // messages on screen the last time the fan was at the bottom
   const nextKey = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const ownInput = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? ownInput;
+  const touchY = useRef<number | null>(null);
 
-  // keep the newest message in view
+  const count = (messages?.length ?? 0) + pending.length;
+  const newBelow = atBottom ? 0 : Math.max(0, count - seen);
+
+  // keep the newest message in view, but only while the fan is down there
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages?.length, pending.length]);
+    if (el && atBottom) el.scrollTop = el.scrollHeight;
+  }, [count, atBottom]);
+
+  function onScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    setAtBottom(bottom);
+    if (bottom) setSeen(count);
+  }
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -52,6 +77,7 @@ export function ChatPanel({
     setPending((list) => [...list, { key, text: trimmed }]);
     setText("");
     setError(null);
+    setAtBottom(true); // your own message always brings you to the bottom
     try {
       const { message } = await apiFetch<{ message: ChatMessage }>(`/api/matches/${matchId}/chat`, {
         body: { text: trimmed },
@@ -69,61 +95,112 @@ export function ChatPanel({
 
   return (
     <section className="card play-card chat-card" id="chat-card" tabIndex={-1} aria-labelledby="chat-heading">
-      <div className="card-head">
-        <h2 id="chat-heading">Match chat</h2>
-        <span className="over-tag">5 msgs / 10 s</span>
+      {/* swipe this strip down to close the sheet on a phone */}
+      <div
+        className="chat-strip"
+        onTouchStart={(e) => (touchY.current = e.touches[0].clientY)}
+        onTouchEnd={(e) => {
+          if (onClose && touchY.current !== null && e.changedTouches[0].clientY - touchY.current > 70) onClose();
+          touchY.current = null;
+        }}
+      >
+        <span className="sheet-grip" aria-hidden="true" />
+        <div className="chat-strip-row">
+          <h2 id="chat-heading">Match chat</h2>
+          {watchers !== null && watchers > 0 && (
+            <span className="watching">
+              <span className="watching-dot" aria-hidden="true" />
+              {watchers} watching
+            </span>
+          )}
+          {onClose && (
+            <button type="button" className="icon-btn chat-close" aria-label="Close the chat" onClick={onClose}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
 
-      {messages === null ? (
-        <div className="skeleton" role="status" aria-label="Loading the chat">
-          <div className="skeleton-line" />
-          <div className="skeleton-line" />
-          <span className="sr-only">Loading the chat…</span>
-        </div>
-      ) : messages.length === 0 && pending.length === 0 ? (
-        <p className="muted chat-empty">No messages yet. Say something about the match!</p>
-      ) : (
-        <ul
-          className="chat-list"
-          ref={listRef}
-          role="log"
-          aria-live="polite"
-          aria-label="Match chat messages"
-          tabIndex={0}
-        >
-          {messages.map((m) => {
-            const mine = m.userId === user?.id;
-            const av = avatarOf(m.name);
-            return (
-              <li key={m.id} className={mine ? "msg msg-mine" : "msg"}>
-                {!mine && (
-                  <span className={`avatar tone-${av.tone}`} aria-hidden="true">
-                    {av.initial}
-                  </span>
-                )}
+      <div className="chat-body">
+        {messages === null ? (
+          <div className="skeleton chat-empty" role="status" aria-label="Loading the chat">
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+            <span className="sr-only">Loading the chat…</span>
+          </div>
+        ) : messages.length === 0 && pending.length === 0 ? (
+          <div className="chat-empty chat-empty-state">
+            <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true">
+              <path
+                d="M4 5h16v10H9l-5 4V5z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <p>
+              <strong>Be the first to say something.</strong>
+            </p>
+            {user ? (
+              <button type="button" className="btn btn-chip" onClick={() => input.current?.focus()}>
+                Start the conversation
+              </button>
+            ) : (
+              <p className="muted small">Log in to start the conversation.</p>
+            )}
+          </div>
+        ) : (
+          <ul
+            className="chat-list"
+            ref={listRef}
+            onScroll={onScroll}
+            role="log"
+            aria-live="polite"
+            aria-label="Match chat messages"
+            tabIndex={0}
+          >
+            {messages.map((m) => {
+              const mine = m.userId === user?.id;
+              const av = avatarOf(m.name);
+              return (
+                <li key={m.id} className={mine ? "msg msg-mine" : "msg"}>
+                  {!mine && (
+                    <span className={`avatar tone-${av.tone}`} aria-hidden="true">
+                      {av.initial}
+                    </span>
+                  )}
+                  <div className="bubble">
+                    <span className="chat-meta">
+                      <span className="chat-name">{mine ? "You" : m.name}</span>
+                      <span className="chat-time">{timeOf(m.createdAt)}</span>
+                    </span>
+                    <span className="chat-text">{m.text}</span>
+                  </div>
+                </li>
+              );
+            })}
+            {pending.map((p) => (
+              <li key={`pending-${p.key}`} className="msg msg-mine chat-pending">
                 <div className="bubble">
                   <span className="chat-meta">
-                    <span className="chat-name">{mine ? "You" : m.name}</span>
-                    <span className="chat-time">{timeOf(m.createdAt)}</span>
+                    <span className="chat-name">You</span>
+                    <span className="chat-time">Sending…</span>
                   </span>
-                  <span className="chat-text">{m.text}</span>
+                  <span className="chat-text">{p.text}</span>
                 </div>
               </li>
-            );
-          })}
-          {pending.map((p) => (
-            <li key={`pending-${p.key}`} className="msg msg-mine chat-pending">
-              <div className="bubble">
-                <span className="chat-meta">
-                  <span className="chat-name">You</span>
-                  <span className="chat-time">Sending…</span>
-                </span>
-                <span className="chat-text">{p.text}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+            ))}
+          </ul>
+        )}
+        {newBelow > 0 && (
+          <button type="button" className="new-below" onClick={() => setAtBottom(true)}>
+            {newBelow} new {newBelow === 1 ? "message" : "messages"} ↓
+          </button>
+        )}
+      </div>
 
       {user ? (
         <form onSubmit={send} className="chat-form" noValidate>
@@ -132,6 +209,7 @@ export function ChatPanel({
           </label>
           <input
             id="chat-text"
+            ref={input}
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={MAX_LENGTH}
@@ -144,7 +222,7 @@ export function ChatPanel({
           </button>
         </form>
       ) : (
-        <p className="muted">
+        <p className="muted chat-login">
           <Link href="/login">Log in</Link> or <Link href="/signup">sign up</Link> to join the chat.
         </p>
       )}

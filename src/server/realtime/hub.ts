@@ -9,6 +9,7 @@ const HEARTBEAT_MS = 30_000;
 const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind on LIVE balls is dropped; it reconnects and catches up
 const BATCH = 500; // balls read from the database and sent per step of a replay
 const REPLAY_STALL_MS = 30_000; // a replay step the phone has not taken in this long: drop it
+const PRESENCE_DELAY_MS = 1_000; // joins and leaves within this window go out as one watcher count
 
 interface Client {
   ws: WebSocket;
@@ -17,6 +18,7 @@ interface Client {
   catching: boolean; // true while we are replaying missed balls from the database
   waiting: Ball[]; // live balls that arrived during the replay
   alive: boolean;
+  presence: boolean; // asked for the watcher count (`&presence=1`)
 }
 
 export interface Hub {
@@ -34,11 +36,29 @@ function refuse(socket: Duplex, status: string, reason: string) {
 // Attaches the live-score WebSocket at /ws to an HTTP server.
 //   /ws?matchId=<id>&since=<seq>
 // Balls are JSON messages { type: "ball", seq, ... }. Chat and leaderboard updates arrive as
-// other message types ("chat", "leaderboard") without a seq.
+// other message types ("chat", "leaderboard") without a seq. With `&presence=1` a connection also gets
+// { type: "presence", watchers } whenever the number of fans watching changes (never sent otherwise).
 // `since` is the last seq the fan already has; they get every later ball, in order, then live ones.
 export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback): Hub {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   const byMatch = new Map<string, Set<Client>>();
+  const presenceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  // Someone joined or left: tell the fans who asked, once the moment has settled,
+  // so 50 fans arriving together cost one message each instead of fifty.
+  function schedulePresence(matchId: string): void {
+    if (presenceTimers.has(matchId)) return;
+    presenceTimers.set(
+      matchId,
+      setTimeout(() => {
+        presenceTimers.delete(matchId);
+        const clients = byMatch.get(matchId);
+        if (!clients) return;
+        const json = JSON.stringify({ type: "presence", matchId, watchers: clients.size });
+        for (const c of clients) if (c.presence && c.ws.readyState === WebSocket.OPEN) c.ws.send(json);
+      }, PRESENCE_DELAY_MS),
+    );
+  }
 
   function send(c: Client, seq: number, json: string): void {
     if (c.ws.readyState !== WebSocket.OPEN) return;
@@ -164,7 +184,8 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     const rawSince = url.searchParams.get("since");
     const since = rawSince === null || rawSince === "" ? 0 : Number(rawSince);
     if (!/^[a-z0-9_-]{1,40}$/i.test(matchId)) return refuse(socket, "400 Bad Request", "matchId is required");
-    if (!Number.isInteger(since) || since < 0) return refuse(socket, "400 Bad Request", "since must be a whole number, 0 or more");
+    if (!Number.isInteger(since) || since < 0)
+      return refuse(socket, "400 Bad Request", "since must be a whole number, 0 or more");
 
     try {
       if (!(await getMatch(matchId))) return refuse(socket, "404 Not Found", "Match not found");
@@ -173,18 +194,21 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const client: Client = { ws, matchId, lastSent: since, catching: false, waiting: [], alive: true };
+      const presence = url.searchParams.get("presence") === "1";
+      const client: Client = { ws, matchId, lastSent: since, catching: false, waiting: [], alive: true, presence };
 
       // Register FIRST, so a ball bowled during the replay is queued instead of lost.
       let set = byMatch.get(matchId);
       if (!set) byMatch.set(matchId, (set = new Set()));
       set.add(client);
+      schedulePresence(matchId);
 
       ws.on("pong", () => (client.alive = true));
       ws.on("error", () => ws.terminate());
       ws.on("close", () => {
         set.delete(client);
         if (set.size === 0 && byMatch.get(matchId) === set) byMatch.delete(matchId);
+        else schedulePresence(matchId);
       });
 
       void catchUp(client);
@@ -213,6 +237,8 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
     connectionCount: () => [...byMatch.values()].reduce((n, s) => n + s.size, 0),
     close: async () => {
       clearInterval(heartbeat);
+      for (const t of presenceTimers.values()) clearTimeout(t);
+      presenceTimers.clear();
       setBallPublisher(undefined);
       setEventPublisher(undefined);
       setWatcherCounter(undefined);

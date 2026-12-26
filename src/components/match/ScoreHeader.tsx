@@ -20,6 +20,8 @@ export function ScoreHeader({
   hasBalls,
   predictOver,
   onJump,
+  unread,
+  latestChat,
 }: {
   match: MatchInfo & { status: string };
   status: string;
@@ -31,6 +33,8 @@ export function ScoreHeader({
   hasBalls: boolean;
   predictOver: number | null; // the over (1-based) fans can still predict, if any
   onJump: (to: "predict" | "chat") => void;
+  unread: number; // chat messages from others not seen yet
+  latestChat: { id: number; name: string; text: string } | null; // the newest chat message, shown as one line
 }) {
   const last = recent.at(-1);
   // Only balls that arrive after the page opened get a burst, not the ones already on screen.
@@ -124,6 +128,24 @@ export function ScoreHeader({
         </ul>
       )}
 
+      {latestChat && (
+        // re-mounts for every new message, so it fades in; only accepted messages ever reach the page
+        <button
+          key={latestChat.id}
+          type="button"
+          className="ticker"
+          onClick={() => onJump("chat")}
+          aria-label={`Latest chat message, from ${latestChat.name}: ${latestChat.text}. Open the chat.`}
+        >
+          <span className="ticker-tag" aria-hidden="true">
+            Chat
+          </span>
+          <span className="ticker-text" aria-hidden="true">
+            <strong>{latestChat.name}:</strong> {latestChat.text}
+          </span>
+        </button>
+      )}
+
       <div className="hero-foot">
         {recent.length > 0 && (
           <div className="recent-wrap">
@@ -155,6 +177,12 @@ export function ScoreHeader({
           )}
           <button type="button" className="jump-btn" onClick={() => onJump("chat")}>
             Chat
+            {unread > 0 && (
+              <span className="count-badge">
+                {unread > 99 ? "99+" : unread}
+                <span className="sr-only"> new {unread === 1 ? "message" : "messages"}</span>
+              </span>
+            )}
           </button>
         </div>
       </div>

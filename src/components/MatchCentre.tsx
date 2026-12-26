@@ -9,7 +9,9 @@ import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
 import { nextOpenOver } from "@/lib/predictions";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useOnline } from "@/lib/useOnline";
+import { useAuth } from "./AuthProvider";
 import { ChatPanel } from "./ChatPanel";
 import { LeaderboardPanel } from "./LeaderboardPanel";
 import { PredictionsPanel } from "./PredictionsPanel";
@@ -40,6 +42,7 @@ const isTab = (v: string): v is TabKey => TABS.some((t) => t.key === v);
 const NOTICE_MS = 4000; // how long the "back online" message stays
 const CHAT_KEPT = 100; // messages kept on screen
 const RECENT_BALLS = 12; // balls in the "Recent" strip of the score header
+const WIDE = "(min-width: 1100px)"; // the same width as in globals.css: chat as a column, not a sheet
 
 // Adds messages to the chat without duplicates (a message can arrive both live and from the history).
 function mergeChat(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -59,7 +62,16 @@ export function MatchCentre({ id }: { id: string }) {
   const [boardVersion, setBoardVersion] = useState(0); // bumps whenever new standings arrive
   const [chat, setChat] = useState<ChatMessage[] | null>(null);
   const [tab, setTab] = useState<TabKey>("summary");
+  const [watchers, setWatchers] = useState<number | null>(null);
+  const [chatOpen, setChatOpen] = useState(false); // the chat sheet on phones and tablets
+  const [unread, setUnread] = useState(0); // chat messages from others that arrived while the chat was out of sight
   const online = useOnline();
+  const wide = useMediaQuery(WIDE);
+  const { user } = useAuth();
+  const chatInView = useRef(false); // read by the live line's callbacks, which outlive any one render
+  const myId = useRef<string | null>(null);
+  const chatInput = useRef<HTMLInputElement>(null);
+  const chatButton = useRef<HTMLButtonElement>(null);
   const connection = useRef<LiveMatchConnection | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -76,9 +88,13 @@ export function MatchCentre({ id }: { id: string }) {
 
         const live = new LiveMatchConnection({
           matchId: id,
+          presence: true, // ask for the "N watching" count too
           onBalls: (balls) => setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, balls) } : d)),
           onEvent: (event) => {
-            if (event.type === "chat") setChat((list) => mergeChat(list ?? [], [event]));
+            if (event.type === "chat") {
+              setChat((list) => mergeChat(list ?? [], [event]));
+              if (!chatInView.current && event.userId !== myId.current) setUnread((n) => n + 1);
+            } else if (event.type === "presence") setWatchers(event.watchers);
             else if (event.type === "chat_deleted") setChat((list) => list?.filter((m) => m.id !== event.id) ?? list);
             else if (event.type === "commentary") {
               // the AI's nicer line for a ball we already show
@@ -90,7 +106,7 @@ export function MatchCentre({ id }: { id: string }) {
                     }
                   : d,
               );
-            } else {
+            } else if (event.type === "leaderboard") {
               setLeaderboard(event.leaderboard);
               setBoardVersion((v) => v + 1); // the fan's own guesses get their points
             }
@@ -124,6 +140,12 @@ export function MatchCentre({ id }: { id: string }) {
       connection.current = null;
     };
   }, [id, attempt]);
+
+  // The live line's callbacks read these, so keep them in step with the screen after every render.
+  useEffect(() => {
+    chatInView.current = wide || chatOpen;
+    myId.current = user?.id ?? null;
+  });
 
   // The open tab lives in the address (#scorecard), so a refresh or a shared link keeps it.
   useEffect(() => {
@@ -181,13 +203,30 @@ export function MatchCentre({ id }: { id: string }) {
     if (newBalls.length > 0) setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, newBalls) } : d));
   }
 
-  // The header's "Predict" and "Chat" buttons: bring that card into view and put the keyboard there.
+  function openChat() {
+    setUnread(0);
+    if (wide) {
+      // the chat is already on screen beside the match: bring it into view and put the keyboard there
+      document.getElementById("chat-card")?.scrollIntoView({ block: "nearest" });
+    } else setChatOpen(true);
+    // after the sheet has started to open, so the field can take focus
+    requestAnimationFrame(() =>
+      (chatInput.current ?? document.getElementById("chat-card"))?.focus({ preventScroll: true }),
+    );
+  }
+
+  function closeChat() {
+    setChatOpen(false);
+    chatButton.current?.focus();
+  }
+
+  // The header's "Predict" and "Chat" buttons.
   function jump(to: "predict" | "chat") {
-    const section = document.getElementById(to === "predict" ? "predict-card" : "chat-card");
+    if (to === "chat") return openChat();
+    const section = document.getElementById("predict-card");
     if (!section) return;
     section.scrollIntoView({ block: "start" });
-    const target = section.querySelector<HTMLElement>(to === "predict" ? ".bucket:not(:disabled)" : "#chat-text");
-    (target ?? section).focus({ preventScroll: true });
+    (section.querySelector<HTMLElement>(".bucket:not(:disabled)") ?? section).focus({ preventScroll: true });
   }
 
   if (loadError) {
@@ -229,6 +268,11 @@ export function MatchCentre({ id }: { id: string }) {
   const card = buildScorecard(match, gameBalls);
   const recent = balls.filter((b) => b.innings === sb.innings).slice(-RECENT_BALLS);
   const open = match.status === "live" ? nextOpenOver(match, balls) : null;
+  const shownUnread = wide ? 0 : unread; // beside the match on a wide screen, nothing is ever out of sight
+  const lastMsg = chat?.at(-1);
+  const latestChat = lastMsg
+    ? { id: lastMsg.id, name: lastMsg.userId === user?.id ? "You" : lastMsg.name, text: lastMsg.text }
+    : null;
 
   return (
     <div className="match-page">
@@ -261,55 +305,89 @@ export function MatchCentre({ id }: { id: string }) {
         hasBalls={gameBalls.length > 0}
         predictOver={open ? open.over + 1 : null}
         onJump={jump}
+        unread={shownUnread}
+        latestChat={latestChat}
       />
 
-      {/* the match itself: one view at a time, its cards side by side */}
-      <div className="match-board">
-        <div className="tabs-bar">
-          <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
-        </div>
-        {TABS.map((t) => (
-          <div
-            key={t.key}
-            role="tabpanel"
-            id={`match-panel-${t.key}`}
-            aria-labelledby={`match-tab-${t.key}`}
-            hidden={t.key !== tab}
-            tabIndex={0}
-            className="tab-panel"
-          >
-            {t.key === tab &&
-              (t.key === "summary" ? (
-                <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
-              ) : t.key === "scorecard" ? (
-                <ScorecardTab match={match} card={card} />
-              ) : (
-                <CommentaryTab match={match} balls={gameBalls} card={card} currentInnings={sb.innings} />
-              ))}
+      {/* the match itself (one view at a time, its cards side by side) with the chat beside it on wide screens;
+          on phones and tablets the chat is a sheet that slides up from the Chat button */}
+      <div className="match-columns">
+        <div className="match-board">
+          <div className="tabs-bar">
+            <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
           </div>
-        ))}
-      </div>
-
-      {/* below it, the fan side of the page: three cards of equal height, side by side */}
-      <section className="play" aria-labelledby="play-heading">
-        <div className="section-head">
-          <h2 id="play-heading">Play along</h2>
-          <p className="muted small">Guess the next over, climb the leaderboard and talk to other fans.</p>
+          {TABS.map((t) => (
+            <div
+              key={t.key}
+              role="tabpanel"
+              id={`match-panel-${t.key}`}
+              aria-labelledby={`match-tab-${t.key}`}
+              hidden={t.key !== tab}
+              tabIndex={0}
+              className="tab-panel"
+            >
+              {t.key === tab &&
+                (t.key === "summary" ? (
+                  <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
+                ) : t.key === "scorecard" ? (
+                  <ScorecardTab match={match} card={card} />
+                ) : (
+                  <CommentaryTab match={match} balls={gameBalls} card={card} currentInnings={sb.innings} />
+                ))}
+            </div>
+          ))}
         </div>
-        <div className="play-grid">
-          <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
-          <LeaderboardPanel entries={leaderboard} error={boardError} />
+
+        <aside
+          className={`chat-dock${chatOpen ? " open" : ""}`}
+          aria-label="Match chat"
+          inert={!wide && !chatOpen}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !wide && chatOpen) closeChat();
+          }}
+        >
           <ChatPanel
             matchId={match.id}
             messages={chat}
             onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
+            watchers={watchers}
+            onClose={wide ? undefined : closeChat}
+            inputRef={chatInput}
           />
+        </aside>
+      </div>
+      {chatOpen && !wide && <div className="sheet-backdrop" aria-hidden="true" onClick={closeChat} />}
+
+      {/* below it, the rest of the fan side: two cards of equal height, side by side */}
+      <section className="play" aria-labelledby="play-heading">
+        <div className="section-head">
+          <h2 id="play-heading">Play along</h2>
+          <p className="muted small">Guess the next over and climb the leaderboard.</p>
+        </div>
+        <div className="play-grid">
+          <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
+          <LeaderboardPanel entries={leaderboard} error={boardError} />
         </div>
       </section>
 
       <SimulatePanel matchId={match.id} onBowled={showBowled} onDrop={(ms) => connection.current?.dropFor(ms)} />
 
-      <AskFab matchId={match.id} />
+      {/* bottom right: Chat (phones and tablets only) and Ask the match */}
+      <div className="dock">
+        <button ref={chatButton} type="button" className="chat-fab" aria-expanded={chatOpen} onClick={openChat}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M4 5h16v10H9l-5 4V5z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+          </svg>
+          <span className="fab-label">Chat</span>
+          {shownUnread > 0 && (
+            <span className="count-badge">
+              {shownUnread > 99 ? "99+" : shownUnread}
+              <span className="sr-only"> new {shownUnread === 1 ? "message" : "messages"}</span>
+            </span>
+          )}
+        </button>
+        <AskFab matchId={match.id} />
+      </div>
     </div>
   );
 }
