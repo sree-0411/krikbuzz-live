@@ -83,7 +83,7 @@ function providers(purpose: "moderation" | "background" = "background"): Provide
   const groq = process.env.GROQ_API_KEY?.trim();
 
   if (gemini) {
-    const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
     list.push({
       name: "gemini",
       key: gemini,
@@ -100,8 +100,13 @@ function providers(purpose: "moderation" | "background" = "background"): Provide
               maxOutputTokens: req.maxTokens,
               temperature: req.temperature,
               ...(req.json ? { responseMimeType: "application/json" } : {}),
-              // 2.5 models "think" first, which would eat a short answer's tokens
-              ...(model.includes("2.5") ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              // Newer models "think" before answering, which costs seconds and eats a short answer's tokens.
+              // 2.5 models can switch it off; 3.x models can only turn it down to "minimal" (about 0.5 s instead of 1-5 s).
+              ...(model.includes("2.5")
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : model.startsWith("gemini-3")
+                  ? { thinkingConfig: { thinkingLevel: "minimal" } }
+                  : {}),
             },
           }),
         });
@@ -113,7 +118,8 @@ function providers(purpose: "moderation" | "background" = "background"): Provide
   }
 
   if (groq) {
-    const model = process.env.GROQ_MODEL?.trim() || "llama-3.1-8b-instant";
+    const model = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b";
+    const reasons = model.includes("gpt-oss");
     list.push({
       name: "groq",
       key: groq,
@@ -125,7 +131,10 @@ function providers(purpose: "moderation" | "background" = "background"): Provide
           headers: { "content-type": "application/json", authorization: `Bearer ${groq}` },
           body: JSON.stringify({
             model,
-            max_tokens: req.maxTokens,
+            // gpt-oss models reason before answering: keep that short and give it room of its own,
+            // or the reasoning uses up the reply and the answer comes back empty.
+            ...(reasons ? { reasoning_effort: "low", include_reasoning: false } : {}),
+            max_tokens: req.maxTokens + (reasons ? 200 : 0),
             temperature: req.temperature,
             ...(req.json ? { response_format: { type: "json_object" } } : {}),
             messages: [

@@ -165,7 +165,33 @@ describe("askLlm", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).not.toContain("secret-gemini-key");
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-gemini-key");
-    expect(JSON.parse(init.body as string).generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    // The default (3.x) model can only turn its thinking down to "minimal"
+    expect(JSON.parse(init.body as string).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
+  });
+
+  it("switches thinking off for an older 2.5 Gemini model", async () => {
+    process.env.GEMINI_API_KEY = "secret-gemini-key";
+    process.env.GEMINI_MODEL = "gemini-2.5-flash";
+    try {
+      const fetchMock = vi.fn(async () => gemini("Hello there"));
+      vi.stubGlobal("fetch", fetchMock);
+      await askLlm({ system: "s", prompt: "p" });
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(init.body as string).generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    } finally {
+      delete process.env.GEMINI_MODEL;
+    }
+  });
+
+  it("keeps a Groq gpt-oss model's reasoning short and gives it room of its own", async () => {
+    process.env.GROQ_API_KEY = "secret-groq-key";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "Hi" } }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await askLlm({ system: "s", prompt: "p", maxTokens: 60 })).toBe("Hi");
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.model).toBe("openai/gpt-oss-20b");
+    expect(body.reasoning_effort).toBe("low");
+    expect(body.max_tokens).toBe(260);
   });
 
   it("falls back to Groq when Gemini is out of quota, then rests Gemini", async () => {

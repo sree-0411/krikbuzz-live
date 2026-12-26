@@ -28,7 +28,9 @@ const SYSTEM = [
   "abuse: insults or attacks a person (a fan, player or umpire); wishes harm, injury, illness or death on someone;",
   "threatens; harasses; uses slurs; or attacks a group (nationality, religion, caste, gender and so on).",
   "allow: everything else, including strong anger or criticism about the play, a shot, a team, the umpiring or a decision",
-  '("worst captaincy ever", "he should be banned", "the umpire is blind") and cricket slang ("killed it", "murdered the bowling").',
+  '("worst captaincy ever", "he should be banned", "the umpire is blind"), disliking or even hating a player as a fan',
+  '("I hate this guy", "he should never play again", "drop him for life"), and cricket slang ("killed it", "murdered the bowling").',
+  "Harsh words about how someone plays are allowed; words that attack the person themselves are abuse.",
   "recent_chat is context only: judge only the text of each message.",
   'Reply with JSON only: {"results":[{"id":<id>,"label":"abuse" or "allow","target":"play","person","group" or "none"}]}',
 ].join(" ");
@@ -76,7 +78,7 @@ export async function classifyBatch(
   const result = await askLlmDetailed({
     system: SYSTEM,
     prompt: JSON.stringify({ messages }),
-    maxTokens: 30 + 30 * items.length,
+    maxTokens: 40 + 50 * items.length, // room for each verdict; some models write roomy JSON
     timeoutMs: opts.timeoutMs,
     purpose: opts.purpose,
     temperature: 0,
