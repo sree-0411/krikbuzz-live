@@ -77,6 +77,7 @@ describe("understanding the question", () => {
     ["what's the score", "score"],
     ["What is the run rate?", "run_rate"],
     ["how many fours and sixes", "boundaries"],
+    ["how many maximums so far", "boundaries"],
     ["How many extras are there?", "extras"],
     ["tell me about the last over", "last_over"],
     ["what happened on the last ball", "last_ball"],

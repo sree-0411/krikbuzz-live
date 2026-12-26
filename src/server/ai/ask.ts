@@ -116,7 +116,7 @@ export function detectIntent(question: string, players: string[]): Detected | nu
   if (/\blast over\b|\bprevious over\b|\blatest over\b|\brecent over\b/.test(q)) return done({ intent: "last_over" });
   if (/\blast ball\b|\blatest ball\b|\bprevious ball\b|\bwhat just happened\b/.test(q)) return done({ intent: "last_ball" });
   if (/\bwickets?\b|\bdown\b|\bdismissals?\b/.test(q)) return done({ intent: "wickets" });
-  if (/\bboundar\w*|\bfours?\b|\bsix(?:es)?\b/.test(q)) return done({ intent: "boundaries" });
+  if (/\bboundar\w*|\bfours?\b|\bsix(?:es)?\b|\bmaximums?\b|\bmaxes\b/.test(q)) return done({ intent: "boundaries" });
   if (/\bextras?\b|\bwides?\b|\bno[- ]?balls?\b|\bbyes?\b|\bleg[- ]?byes?\b/.test(q)) return done({ intent: "extras" });
   if (/\brun[- ]?rate\b|\brpo\b|\brequired rate\b|\bscoring rate\b/.test(q)) return done({ intent: "run_rate" });
   if (/\btarget\b|\bneed(?:s|ed)?\b|\brequire[ds]?\b|\bto win\b|\bchase\b/.test(q)) return done({ intent: "target" });
@@ -132,13 +132,17 @@ async function classifyWithLlm(question: string, players: string[], oversLimit: 
       "You sort cricket questions into categories. Reply with JSON only, no other text, like " +
       '{"intent":"top_scorer","player":null,"over":null,"scope":"innings"}. ' +
       `intent must be one of: ${INTENTS.join(", ")}, or "none" if the question is not about this match's data ` +
-      "(for example predictions, opinions, other matches). " +
+      "(for example predictions, who will win, opinions about players, other matches). " +
+      'Casual questions about how a side is doing ("how are the boys doing", "are they in trouble", "is the chase on") are "score" ' +
+      '(or "target" when they are about a chase). Slang: "maximums" are sixes; "who has been smashing it" asks for the top scorer. ' +
       '"player" is a name from the list when the question is about one player, otherwise null. ' +
       '"over" is the over number (1 or more) when the question names one, otherwise null. ' +
       '"scope" is "game" if the question is about the whole match, otherwise "innings".',
     prompt: `Players: ${players.join(", ") || "(none yet)"}\nQuestion: ${JSON.stringify(question)}`,
     maxTokens: 60,
     timeoutMs: 3000,
+    temperature: 0,
+    json: true,
   });
   const json = reply?.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return null;
