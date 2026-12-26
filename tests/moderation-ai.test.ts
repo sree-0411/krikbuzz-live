@@ -228,17 +228,63 @@ describe("abuse split across messages", () => {
 });
 
 describe("the AI budget", () => {
-  it("keeps half of every provider's budget for moderation", async () => {
+  it("keeps half of a moderation model's minute for live moderation", async () => {
     process.env.GROQ_API_KEY = "q";
     process.env.LLM_MAX_PER_MIN = "4";
     fakeGroq(() => "allow");
-    const ask = (purpose?: "moderation") => askLlmDetailed({ system: "s", prompt: '{"messages":[]}', purpose });
-    expect((await ask()).ok).toBe(true);
-    expect((await ask()).ok).toBe(true);
-    expect(await ask()).toEqual({ ok: false, reason: "busy" }); // commentary's half is used up
-    expect((await ask("moderation")).ok).toBe(true); // moderation still gets calls
+    // background re-checks use moderation's model but may only take half of its minute
+    const ask = (purpose: "moderation" | "background") => askLlmDetailed({ system: "s", prompt: '{"messages":[]}', purpose, task: "moderation" });
+    expect((await ask("background")).ok).toBe(true);
+    expect((await ask("background")).ok).toBe(true);
+    expect(await ask("background")).toEqual({ ok: false, reason: "busy" });
+    expect((await ask("moderation")).ok).toBe(true); // live moderation still gets calls
     expect((await ask("moderation")).ok).toBe(true);
     expect(await ask("moderation")).toEqual({ ok: false, reason: "busy" });
+  });
+
+  it("gives writing (commentary, recaps, questions) its own Groq model, so it cannot use moderation's quota", async () => {
+    process.env.GROQ_API_KEY = "q";
+    process.env.LLM_MAX_PER_MIN = "2";
+    const { fetchMock } = fakeGroq(() => "allow");
+    const models = () => fetchMock.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)).model);
+    const write = () => askLlmDetailed({ system: "s", prompt: '{"messages":[]}' });
+    expect((await write()).ok).toBe(true);
+    expect(await write()).toEqual({ ok: false, reason: "busy" }); // writing's own half-minute is used up
+    // ...and moderation's model is untouched: it still has its whole minute
+    expect((await askLlmDetailed({ system: "s", prompt: '{"messages":[]}', purpose: "moderation" })).ok).toBe(true);
+    expect((await askLlmDetailed({ system: "s", prompt: '{"messages":[]}', purpose: "moderation" })).ok).toBe(true);
+    expect(models()).toEqual(["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]);
+  });
+
+  it("keeps 30% of a moderation model's day for live moderation", async () => {
+    process.env.GROQ_API_KEY = "q";
+    process.env.LLM_MAX_PER_MIN = "100";
+    process.env.GROQ_MAX_PER_DAY = "10";
+    try {
+      fakeGroq(() => "allow");
+      const ask = (purpose: "moderation" | "background") => askLlmDetailed({ system: "s", prompt: '{"messages":[]}', purpose, task: "moderation" });
+      for (let i = 0; i < 7; i++) expect((await ask("background")).ok).toBe(true);
+      expect(await ask("background")).toEqual({ ok: false, reason: "busy" }); // 70% of 10 used by re-checks
+      for (let i = 0; i < 3; i++) expect((await ask("moderation")).ok).toBe(true);
+      expect(await ask("moderation")).toEqual({ ok: false, reason: "busy" }); // the whole day is used
+    } finally {
+      delete process.env.GROQ_MAX_PER_DAY;
+    }
+  });
+
+  it("rests only the model that ran out, not the provider's other model", async () => {
+    process.env.GROQ_API_KEY = "q";
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const model = JSON.parse(String(init.body)).model as string;
+      seen.push(model);
+      if (model.startsWith("qwen")) return new Response("{}", { status: 429 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"results":[]}' } }] }), { status: 200 });
+    }));
+    expect(await askLlmDetailed({ system: "s", prompt: "p" })).toEqual({ ok: false, reason: "failed" }); // writing's model is out
+    expect(await askLlmDetailed({ system: "s", prompt: "p" })).toEqual({ ok: false, reason: "busy" }); // and now resting
+    expect((await askLlmDetailed({ system: "s", prompt: "p", purpose: "moderation" })).ok).toBe(true); // moderation unaffected
+    expect(seen).toEqual(["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]);
   });
 
   it("says why there is no answer", async () => {

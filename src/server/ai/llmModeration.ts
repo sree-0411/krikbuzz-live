@@ -81,6 +81,7 @@ export async function classifyBatch(
     maxTokens: 40 + 50 * items.length, // room for each verdict; some models write roomy JSON
     timeoutMs: opts.timeoutMs,
     purpose: opts.purpose,
+    task: "moderation", // moderation's own model (and its own quota), even for background re-checks
     temperature: 0,
     json: true,
   });

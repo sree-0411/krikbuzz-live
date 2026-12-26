@@ -3,7 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Ball } from "@/lib/cricket/types";
 import { ballsSince, getMatch, toApiBall } from "../matches/repo";
-import { setBallPublisher, setEventPublisher } from "./publish";
+import { setBallPublisher, setEventPublisher, setWatcherCounter } from "./publish";
 
 const HEARTBEAT_MS = 30_000;
 const MAX_BACKLOG_BYTES = 1_000_000; // a phone this far behind on LIVE balls is dropped; it reconnects and catches up
@@ -207,6 +207,7 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
 
   setBallPublisher(publish);
   setEventPublisher(publishEvent);
+  setWatcherCounter((matchId) => byMatch.get(matchId)?.size ?? 0);
 
   return {
     connectionCount: () => [...byMatch.values()].reduce((n, s) => n + s.size, 0),
@@ -214,6 +215,7 @@ export function attachWebSocket(server: Server, otherUpgrades?: UpgradeFallback)
       clearInterval(heartbeat);
       setBallPublisher(undefined);
       setEventPublisher(undefined);
+      setWatcherCounter(undefined);
       for (const clients of byMatch.values()) for (const c of clients) c.ws.terminate();
       byMatch.clear();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

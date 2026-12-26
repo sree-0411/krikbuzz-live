@@ -6,7 +6,7 @@ import { bowlNextBall } from "@/server/simulator/service";
 import { seededRng } from "@/server/simulator/generate";
 import { acceptableLine, enrichCommentary, flushCommentary } from "@/server/ai/commentary";
 import { askLlm, llmConfigured, resetLlmState } from "@/server/ai/llm";
-import { setEventPublisher } from "@/server/realtime/publish";
+import { setEventPublisher, setWatcherCounter } from "@/server/realtime/publish";
 import { isNotable, templateCommentary } from "@/lib/commentary";
 import type { Ball } from "@/lib/cricket/types";
 import { createMatch, ctx, get, resetMatches } from "./helpers";
@@ -132,9 +132,16 @@ describe("acceptableLine", () => {
   it("rejects empty, too long, multi-line or numeric text", () => {
     expect(acceptableLine(null, facts())).toBeNull();
     expect(acceptableLine("Hm.", facts())).toBeNull();
-    expect(acceptableLine("x".repeat(161), facts())).toBeNull();
+    expect(acceptableLine("x".repeat(101), facts())).toBeNull();
     expect(acceptableLine("First line\nSecond line", facts())).toBeNull();
     expect(acceptableLine("That takes him to 50 now.", facts({ runs: 1 }))).toBeNull(); // an invented number
+  });
+
+  it("keeps lines short at any cost: more than 14 words is thrown away, never cut", () => {
+    const tooLong = "Cracked away through the covers, racing over the rope and the fielders can only watch";
+    expect(tooLong.split(" ")).toHaveLength(15);
+    expect(acceptableLine(tooLong, facts({ runs: 4 }))).toBeNull();
+    expect(acceptableLine("Cracked away through the covers, racing over the rope for four!", facts({ runs: 4 }))).not.toBeNull();
   });
 
   it("rejects lines that contradict the ball", () => {
@@ -187,7 +194,7 @@ describe("askLlm", () => {
     process.env.GROQ_API_KEY = "secret-groq-key";
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "Hi" } }] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    expect(await askLlm({ system: "s", prompt: "p", maxTokens: 60 })).toBe("Hi");
+    expect(await askLlm({ system: "s", prompt: "p", maxTokens: 60, task: "moderation" })).toBe("Hi");
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.model).toBe("openai/gpt-oss-20b");
     expect(body.reasoning_effort).toBe("low");
@@ -267,6 +274,42 @@ describe("AI commentary in the live pipeline", () => {
     await flushCommentary();
     expect(await lineInDb(ball.seq)).toBe(ball.commentary);
     expect(events).toEqual([]);
+  });
+
+  it("does not ask the AI when nobody is watching the match", async () => {
+    process.env.GEMINI_API_KEY = "g";
+    const fetchMock = vi.fn(async () => gemini("Launched high into the stands!"));
+    vi.stubGlobal("fetch", fetchMock);
+    let watching = 0;
+    setWatcherCounter(() => watching);
+    try {
+      const quiet = await saveBall({ runs: 6 });
+      enrichCommentary("demo", quiet);
+      await flushCommentary();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await lineInDb(quiet.seq)).toBe(quiet.commentary); // keeps its built-in line
+
+      watching = 1; // a fan opens the match
+      const seen = await saveBall({ runs: 6 });
+      enrichCommentary("demo", seen);
+      await flushCommentary();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await lineInDb(seen.seq)).toBe("Launched high into the stands!");
+    } finally {
+      setWatcherCounter(undefined);
+    }
+  });
+
+  it("asks for a short line with the writing model, not moderation's", async () => {
+    process.env.GROQ_API_KEY = "q";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "Launched high into the stands!" } }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    enrichCommentary("demo", await saveBall({ runs: 6 }));
+    await flushCommentary();
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.model).toBe("qwen/qwen3.8-27b");
+    expect(body.max_tokens).toBe(40);
+    expect(body.messages[0].content).toContain("at most 12 words");
   });
 
   it("does not ask the AI about ordinary balls", async () => {

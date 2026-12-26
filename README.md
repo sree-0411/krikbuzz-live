@@ -51,8 +51,11 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | The first admin, created by `npm run seed` |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google OAuth Client ID (public, not a secret). Leave empty to hide the Google button |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | Optional. Without them the app still works fully, using built-in commentary and answers. With one, notable balls get a nicer commentary line, borderline chat messages get a second opinion, rephrased questions are understood and the innings recap is written by the model |
-| `GEMINI_MODEL`, `GROQ_MODEL`, `LLM_PROVIDER`, `MODERATION_PROVIDER` | Optional: model names, which provider goes first for commentary and questions, and which goes first for chat moderation (default Groq, the faster one) |
-| `LLM_MAX_PER_MIN`, `GEMINI_MAX_PER_MIN`, `GROQ_MAX_PER_MIN` | Optional: the cap on model calls per minute, for all providers or for one (default 10). Background work (commentary, re-checks) may use only half of it, so chat moderation always has room |
+| `GEMINI_MODEL`, `GROQ_MODEL` | Optional: the model chat moderation uses (defaults `gemini-3.1-flash-lite`, `openai/gpt-oss-20b`) |
+| `GEMINI_COMMENTARY_MODEL`, `GROQ_COMMENTARY_MODEL` | Optional: the model for commentary, recaps and questions (defaults: Gemini's moderation model, and Groq's `qwen/qwen3.8-27b`). Free quotas are counted per model, so a separate model means commentary can never use up moderation's quota |
+| `LLM_PROVIDER`, `MODERATION_PROVIDER` | Optional: which provider goes first for commentary and questions (default Gemini), and for chat moderation (default Groq, the faster one) |
+| `LLM_MAX_PER_MIN`, `GEMINI_MAX_PER_MIN`, `GROQ_MAX_PER_MIN` | Optional: the cap on calls per minute for each model (default 10). On moderation's model, background re-checks may use only half, so live moderation always has room |
+| `LLM_MAX_PER_DAY`, `GEMINI_MAX_PER_DAY`, `GROQ_MAX_PER_DAY` | Optional: the cap on calls per day for each model (defaults 1000 for Gemini, 95 for Groq, just under its free plan). On moderation's model, other work may use only 70% of the day. Counted since the server started |
 | `MODERATION_MODEL_TIMEOUT_MS` | Optional: how long the toxicity model may take before the message is let through (default 1200) |
 | `MODEL_CACHE_DIR`, `DISABLE_TOXICITY_MODEL` | Optional: where the toxicity model files are kept (default `.models/`), or `1` to skip loading it |
 
@@ -143,9 +146,10 @@ Each block is a strike. Five strikes in 10 minutes mute the fan for 60 seconds (
 A test fires 50 fans' worth of chat (40 normal, 10 abusive) at a fake language model with a tiny quota and checks that nothing is slow, the quota is respected, and abuse still gets 422 after the quota is gone.
 
 **Commentary.** Every ball is saved with a built-in line written from that ball's own row (`src/lib/commentary.ts`), so the line is there the instant the ball goes out and the live feed never waits for an AI.
-For notable balls (wickets, boundaries, the last ball of an over) a language model is then asked, in the background, for a nicer line. It is shown only if it passes checks: one line, no numbers at all, and no contradiction of the ball
-(it cannot call a dot ball a six, or announce a wicket that did not happen). If it does, the new line is saved and pushed to everyone as a `commentary` message. Only notable balls are sent to the model, and a per-minute budget plus a circuit breaker
-(`src/server/ai/llm.ts`) protect a free quota, because the demo match never stops. Gemini is tried first and Groq is the backup.
+For notable balls (wickets, boundaries, the last ball of an over) a language model is then asked, in the background, for a nicer line. It is shown only if it passes checks: one short line (asked for at most 12 words; over 14 words or 100 characters it is thrown away, never cut), no numbers at all, and no contradiction of the ball
+(it cannot call a dot ball a six, or announce a wicket that did not happen). If it does, the new line is saved and pushed to everyone as a `commentary` message. Only notable balls are sent to the model, and only while at least one fan has the match open: nobody watching, no AI calls.
+Commentary uses its own model (Gemini first, then Groq's Qwen), separate from chat moderation's, and per-minute and per-day budgets plus a circuit breaker per model
+(`src/server/ai/llm.ts`) protect each free quota, because the demo match never stops.
 
 **Ask the match: how the AI is stopped from inventing stats.** The answer is never written by an AI. The question is sorted into one of a fixed list of kinds (score, top scorer, wickets, run rate, last over, ...) by keyword rules.
 The facts for that kind are worked out from the stored balls (`src/lib/cricket/stats.ts`) and put into a sentence template, so every number comes from the database. If the rules cannot place a rephrased question, a model may pick the kind from the same fixed list;

@@ -31,3 +31,18 @@ export function setEventPublisher(fn: EventPublisher | undefined): void {
 export function publishEvent(matchId: string, event: object): void {
   ge.__krikbuzzPublishEvent?.(matchId, event);
 }
+
+// How many fans have a match open right now. Lets background work (AI commentary) skip a match
+// nobody is watching, so a free AI quota is not spent on balls no one sees.
+type WatcherCounter = (matchId: string) => number;
+
+const gw = globalThis as unknown as { __krikbuzzWatchers?: WatcherCounter };
+
+export function setWatcherCounter(fn: WatcherCounter | undefined): void {
+  gw.__krikbuzzWatchers = fn;
+}
+
+// The number of fans watching, or null when no hub is running here (then nobody can tell).
+export function watchers(matchId: string): number | null {
+  return gw.__krikbuzzWatchers ? gw.__krikbuzzWatchers(matchId) : null;
+}
