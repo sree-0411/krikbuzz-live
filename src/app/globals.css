@@ -549,16 +549,13 @@ input:focus-visible { outline: none; }
 .board-pts { font-weight: 900; font-variant-numeric: tabular-nums; }
 
 /* ---------- chat ----------
-   Wide screens (1100px+): a column beside the match that stays in view while the page scrolls;
+   Wide screens (1100px+): the third card of the "Play along" row, as tall as its neighbours;
    only its message list scrolls, like every chat app.
    Phones and tablets: a sheet that slides up from the Chat button at the bottom right. */
-.match-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
-.match-board { min-width: 0; }
-.chat-dock { min-width: 0; }
-.chat-dock .chat-card { height: 100%; }
+.chat-dock { min-width: 0; display: flex; flex-direction: column; }
+.chat-dock .chat-card { flex: 1 1 auto; }
 @media (min-width: 1100px) {
-  .match-columns { grid-template-columns: minmax(0, 1fr) 370px; }
-  .chat-dock { position: sticky; top: 1rem; height: min(calc(100vh - 2rem), 820px); margin-top: 0.5rem; }
+  .play-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .chat-fab, .chat-close, .sheet-grip, .sheet-backdrop { display: none !important; }
 }
 @media (max-width: 1099px) {
@@ -569,7 +566,7 @@ input:focus-visible { outline: none; }
     transition: transform 0.3s var(--ease-out), visibility 0s linear 0.3s;
   }
   .chat-dock.open { transform: none; visibility: visible; transition: transform 0.3s var(--ease-out); }
-  .chat-dock .chat-card { border-radius: 22px 22px 0 0; box-shadow: 0 -12px 40px rgba(11, 18, 38, 0.3); }
+  .chat-dock .chat-card { height: 100%; border-radius: 22px 22px 0 0; box-shadow: 0 -12px 40px rgba(11, 18, 38, 0.3); }
   .sheet-backdrop { position: fixed; inset: 0; z-index: 35; background: rgba(11, 18, 38, 0.5); animation: fade-in 0.2s ease-out; }
 }
 
