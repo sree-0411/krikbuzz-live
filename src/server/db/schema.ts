@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chat_match_idx ON chat_messages (match_id, id);
+-- the innings being played when the message was sent, so each new game starts with an empty chat
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS innings INT;
 
 -- Every decision the language model made on a message the toxicity model was unsure about, with the
 -- model's score next to it. Where they disagree is the data for retraining the small model later.

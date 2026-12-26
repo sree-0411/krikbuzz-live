@@ -104,21 +104,32 @@ export async function recentBalls(matchId: string): Promise<Ball[]> {
   return rows.map(toBall);
 }
 
+// SQL for the first innings of the game being played (innings 1-2 are game 1, 3-4 game 2, ...), worked
+// out from the latest stored ball; 1 before any ball. `param` is the placeholder holding the match id.
+// The leaderboard and the chat only show this game, so every new game starts fresh.
+export function currentGameFirstInningsSql(param: string): string {
+  return `COALESCE((SELECT CASE WHEN MAX(innings) % 2 = 1 THEN MAX(innings) ELSE MAX(innings) - 1 END
+                    FROM balls WHERE match_id = ${param}), 1)`;
+}
+
 // A looping match (the demo) plays game after game forever: innings 1-2 are game 1, 3-4 game 2, and so on.
 // Only the game being played and the one before it are kept; older games are deleted. This keeps the
 // database from growing forever, and keeps a fan who connects with since=0 from being sent hours of
 // old balls. Sequence numbers are untouched: they keep counting up, so `since` works exactly as before.
 // Returns how many balls were removed.
+// The predictions and chat of those old games go with them.
 export async function trimOldGames(matchId: string): Promise<number> {
-  const { rowCount } = await getPool().query(
-    `DELETE FROM balls
-     WHERE match_id = $1
-       AND innings < (
-         SELECT (CASE WHEN MAX(innings) % 2 = 1 THEN MAX(innings) ELSE MAX(innings) - 1 END) - 2
-         FROM balls WHERE match_id = $1
-       )`,
-    [matchId],
-  );
+  const pool = getPool();
+  const { rows } = await pool.query<{ keep: number }>(`SELECT ${currentGameFirstInningsSql("$1")} - 2 AS keep`, [matchId]);
+  const keepFrom = rows[0]?.keep ?? -1; // innings below this belong to games no longer needed
+  if (keepFrom <= 1) return 0; // still in the first two games
+  const { rowCount } = await pool.query("DELETE FROM balls WHERE match_id = $1 AND innings < $2", [matchId, keepFrom]);
+  await pool.query("DELETE FROM predictions WHERE match_id = $1 AND innings < $2", [matchId, keepFrom]);
+  // messages from before this rule existed have no innings: they are older still, so they go too
+  await pool.query("DELETE FROM chat_messages WHERE match_id = $1 AND (innings IS NULL OR innings < $2)", [
+    matchId,
+    keepFrom,
+  ]);
   return rowCount ?? 0;
 }
 

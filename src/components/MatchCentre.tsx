@@ -183,7 +183,23 @@ export function MatchCentre({ id }: { id: string }) {
     history.replaceState(null, "", `#${key}`);
   }
 
-  // The leaderboard: loaded once, then kept fresh by "leaderboard" messages on the live line.
+  // The game being played (the demo match plays game after game). The leaderboard and the chat belong
+  // to one game, so when a new game starts both are cleared here and loaded again below.
+  const lastInnings = data?.balls.at(-1)?.innings;
+  const game = lastInnings === undefined ? null : gameOf(lastInnings).game;
+  const [shownGame, setShownGame] = useState<number | null>(null);
+  if (game !== null && game !== shownGame) {
+    // adjusting state while rendering (React's pattern for "reset when a value changes")
+    setShownGame(game);
+    if (shownGame !== null) {
+      setChat([]);
+      setLeaderboard([]);
+      setUnread(0);
+      setBoardVersion((v) => v + 1); // the fan's own guesses list refreshes too
+    }
+  }
+
+  // The leaderboard: loaded at the start of each game, then kept fresh by "leaderboard" messages.
   useEffect(() => {
     let cancelled = false;
     apiFetch<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${id}/leaderboard`)
@@ -198,10 +214,10 @@ export function MatchCentre({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, shownGame]);
 
-  // Chat history: loaded when the line opens, and again after every reconnect so that
-  // messages sent while this phone was offline are filled in (duplicates are merged by id).
+  // Chat history: loaded when the line opens, again after every reconnect so that messages sent
+  // while this phone was offline are filled in (duplicates are merged by id), and for each new game.
   useEffect(() => {
     if (status !== "live") return;
     let cancelled = false;
@@ -215,7 +231,7 @@ export function MatchCentre({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, status]);
+  }, [id, status, shownGame]);
 
   // Show balls an admin just bowled straight away. The live line delivers them too,
   // and duplicates are merged away by seq.
@@ -381,7 +397,7 @@ export function MatchCentre({ id }: { id: string }) {
       <section className="play" aria-labelledby="play-heading">
         <div className="section-head">
           <h2 id="play-heading">Play along</h2>
-          <p className="muted small">Guess the next over and climb the leaderboard.</p>
+          <p className="muted small">Guess the next over and climb the leaderboard. Every new game starts a fresh board.</p>
         </div>
         <div className="play-grid">
           <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
@@ -433,6 +449,7 @@ function ChatTab({ children }: { children: React.ReactNode }) {
         <h2 id="chat-rules-heading">Chat rules</h2>
         <ul>
           <li>Up to 5 messages every 10 seconds.</li>
+          <li>The chat starts fresh with every new game.</li>
           <li>Abuse, threats and hate are blocked before anyone sees them.</li>
           <li>Repeated abuse mutes you for a minute.</li>
           <li>Talk cricket, cheer your side, keep it friendly.</li>

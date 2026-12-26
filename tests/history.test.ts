@@ -3,13 +3,16 @@ import { getPool } from "@/server/db/pool";
 import { ballsSince, recentBalls, trimOldGames } from "@/server/matches/repo";
 import { bowlNextBall } from "@/server/simulator/service";
 import { seededRng } from "@/server/simulator/generate";
-import { createMatch, resetMatches } from "./helpers";
+import { leaderboard } from "@/server/predictions/repo";
+import { insertMessage, recentMessages } from "@/server/chat/repo";
+import { createMatch, resetMatches, resetUsers } from "./helpers";
 
 // The demo match plays game after game forever (innings 1-2 are game 1, 3-4 game 2, ...).
 // Only the current game and the one before it are kept, so the history cannot grow forever.
 
 beforeEach(async () => {
   await resetMatches();
+  await resetUsers();
 });
 afterAll(async () => {
   await getPool().end();
@@ -86,5 +89,67 @@ describe("old games of the demo match are cleared away", () => {
     const ball = await bowlNextBall("final", seededRng(2));
     expect(ball?.innings).toBe(2);
     expect(await inningsStored("final")).toEqual([1, 2]);
+  });
+});
+
+describe("each new game starts a fresh leaderboard and chat", () => {
+  async function fan(name: string): Promise<string> {
+    const { rows } = await getPool().query<{ id: string }>(
+      "INSERT INTO users (email, name, password_hash) VALUES ($1, $2, 'x') RETURNING id",
+      [`${name.toLowerCase()}-game@example.com`, name],
+    );
+    return rows[0].id;
+  }
+  async function guess(userId: string, innings: number, points: number) {
+    await getPool().query(
+      "INSERT INTO predictions (user_id, match_id, innings, over, bucket, points) VALUES ($1, 'demo', $2, 0, '0-5', $3)",
+      [userId, innings, points],
+    );
+  }
+
+  it("the leaderboard only counts the game being played", async () => {
+    await createMatch("demo", { looping: true });
+    const asha = await fan("Asha");
+    const ravi = await fan("Ravi");
+    await storeInnings("demo", 1, 5);
+    await guess(asha, 1, 10); // game 1
+    expect((await leaderboard("demo")).map((e) => e.name)).toEqual(["Asha"]);
+
+    await storeInnings("demo", 2, 5);
+    await storeInnings("demo", 3, 5); // game 2 begins
+    expect(await leaderboard("demo")).toEqual([]); // a fresh board
+    await guess(ravi, 3, 3);
+    expect((await leaderboard("demo")).map((e) => [e.name, e.points])).toEqual([["Ravi", 3]]);
+  });
+
+  it("the chat only shows messages from the game being played", async () => {
+    await createMatch("demo", { looping: true });
+    const asha = await fan("Asha");
+    await storeInnings("demo", 1, 5);
+    await insertMessage("demo", asha, "game one message");
+    await storeInnings("demo", 2, 5);
+    await insertMessage("demo", asha, "still game one");
+    expect((await recentMessages("demo")).map((m) => m.text)).toEqual(["game one message", "still game one"]);
+
+    await storeInnings("demo", 3, 5); // game 2 begins
+    expect(await recentMessages("demo")).toEqual([]);
+    await insertMessage("demo", asha, "game two message");
+    expect((await recentMessages("demo")).map((m) => m.text)).toEqual(["game two message"]);
+  });
+
+  it("clearing old games also clears their predictions and chat", async () => {
+    await createMatch("demo", { looping: true });
+    const asha = await fan("Asha");
+    for (let i = 1; i <= 5; i++) {
+      await storeInnings("demo", i, 5);
+      await guess(asha, i, 1);
+      await insertMessage("demo", asha, `innings ${i}`);
+    }
+    await getPool().query("INSERT INTO chat_messages (match_id, user_id, text) VALUES ('demo', $1, 'from before games were tracked')", [asha]);
+    await trimOldGames("demo");
+    const kept = await getPool().query<{ innings: number }>("SELECT innings FROM predictions ORDER BY innings");
+    expect(kept.rows.map((r) => r.innings)).toEqual([3, 4, 5]);
+    const chat = await getPool().query<{ text: string }>("SELECT text FROM chat_messages ORDER BY id");
+    expect(chat.rows.map((r) => r.text)).toEqual(["innings 3", "innings 4", "innings 5"]);
   });
 });

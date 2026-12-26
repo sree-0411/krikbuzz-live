@@ -137,6 +137,9 @@ An over is locked the moment its first ball is saved, and the server enforces th
 The database's unique rule (fan, match, innings, over) allows one guess per fan per over. When the 6th legal ball of an over is saved, the runs in that over (bat runs plus extras) pick the bucket;
 the right bucket earns 10 points, the neighbouring bucket 3, otherwise 0. Only guesses without points are touched, so scoring twice is harmless. If an innings ends early, guesses for overs that will never be bowled are closed with 0 points.
 The leaderboard is just the sum of points per fan, and a fresh top 10 is pushed to every fan when an over is scored. Scoring runs after the ball is announced and can never stop the match.
+The demo match plays game after game, so the leaderboard and the chat belong to one game: each new game starts with an empty
+board and an empty chat (each message stores the innings it was sent in), and an open page clears both the moment the first
+ball of the new game arrives. When old games are cleared from the database, their predictions and messages go with them.
 
 **Chat.** A message goes through, in order: login (401), rate limit (429), format (400), moderation (422), then it is saved and pushed to everyone watching the match.
 The rate limiter (`src/server/chat/rateLimit.ts`) remembers each fan's last allowed messages and refuses a 6th within 10 seconds. It sits behind a small interface so a shared store (Redis) can replace the in-memory one when the app runs on several servers.

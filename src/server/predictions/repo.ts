@@ -1,4 +1,5 @@
 import { getPool } from "../db/pool";
+import { currentGameFirstInningsSql } from "../matches/repo";
 import { bucketFor, pointsFor, type Bucket } from "@/lib/predictions";
 import type { LeaderboardEntry } from "@/lib/events";
 
@@ -88,7 +89,8 @@ export async function closeUnplayedGuesses(matchId: string, innings: number): Pr
   return res.rowCount ?? 0;
 }
 
-// Fans ranked by total points. Fans with the same points share a rank (1, 2, 2, 4).
+// Fans ranked by total points in the game being played (the demo match starts a fresh board every
+// new game). Fans with the same points share a rank (1, 2, 2, 4).
 export async function leaderboard(matchId: string, limit = 50): Promise<LeaderboardEntry[]> {
   const { rows } = await getPool().query<{ user_id: string; name: string; points: number; scored: number; predictions: number }>(
     `SELECT u.id AS user_id, u.name,
@@ -96,7 +98,7 @@ export async function leaderboard(matchId: string, limit = 50): Promise<Leaderbo
             COUNT(p.points)::int AS scored,
             COUNT(*)::int AS predictions
      FROM predictions p JOIN users u ON u.id = p.user_id
-     WHERE p.match_id = $1
+     WHERE p.match_id = $1 AND p.innings >= ${currentGameFirstInningsSql("$1")}
      GROUP BY u.id, u.name
      ORDER BY points DESC, scored DESC, u.name, u.id
      LIMIT $2`,
