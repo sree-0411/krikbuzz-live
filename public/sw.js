@@ -1,4 +1,5 @@
-// Krikbuzz Live service worker: keeps the last scorecard readable when the phone is offline.
+// Krikbuzz Live service worker: keeps the last scorecard readable when the phone is offline,
+// and shows wicket alerts (web push) for matches the fan asked to follow.
 //
 // How each request is handled:
 //   - our own JS/CSS (/_next/static/...) and icons: from the cache first; they never change once built
@@ -109,6 +110,56 @@ async function saveLoaded(page, urls) {
   for (const url of urls) plan(url, "cors");
   await Promise.all(jobs);
 }
+
+// ---------- wicket alerts ----------
+
+// Only our own pages may be opened from a notification.
+function safePath(url) {
+  return typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url : "/";
+}
+
+// A wicket alert arrived from our server. If the fan is already looking at that match, the page
+// shows the wicket itself, so we stay quiet; otherwise we show a notification.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  const url = safePath(data.url);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const watching = windows.some(
+        (w) => w.focused && w.visibilityState === "visible" && new URL(w.url).pathname === url,
+      );
+      if (watching) return;
+      await self.registration.showNotification(data.title || "Krikbuzz Live", {
+        body: data.body || "",
+        tag: data.tag || "krikbuzz",
+        renotify: true, // a new wicket buzzes again even though it replaces the last one
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data: { url },
+      });
+    })(),
+  );
+});
+
+// Tapping the notification brings the match page forward, or opens it.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = safePath(event.notification.data && event.notification.data.url);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const open = windows.find((w) => new URL(w.url).pathname === url);
+      if (open) return open.focus();
+      return self.clients.openWindow(url);
+    })(),
+  );
+});
 
 async function cacheFirst(req) {
   const cached = await caches.match(req);

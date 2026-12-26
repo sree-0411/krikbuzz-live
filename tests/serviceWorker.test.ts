@@ -6,8 +6,32 @@ import { describe, expect, it } from "vitest";
 // which requests it saves for offline use and how it answers when the network is gone.
 type Handler = (event: unknown) => void;
 
+interface FakeWindow {
+  url: string;
+  focused: boolean;
+  visibilityState: "visible" | "hidden";
+  focusCalls: number;
+  focus: () => Promise<FakeWindow>;
+}
+function fakeWindow(path: string, focused: boolean): FakeWindow {
+  const w: FakeWindow = {
+    url: ORIGIN + path,
+    focused,
+    visibilityState: focused ? "visible" : "hidden",
+    focusCalls: 0,
+    focus: async () => {
+      w.focusCalls++;
+      return w;
+    },
+  };
+  return w;
+}
+
 function loadWorker(network: (url: string) => Promise<Response>) {
   const listeners: Record<string, Handler> = {};
+  const windows: FakeWindow[] = [];
+  const shown: { title: string; options: Record<string, unknown> }[] = [];
+  const opened: string[] = [];
   const stores = new Map<string, Map<string, Response>>();
   const keyOf = (req: Request | string) => (typeof req === "string" ? new URL(req, ORIGIN).href : req.url);
   const caches = {
@@ -42,7 +66,19 @@ function loadWorker(network: (url: string) => Promise<Response>) {
     location: { origin: ORIGIN },
     addEventListener: (type: string, fn: Handler) => (listeners[type] = fn),
     skipWaiting: async () => {},
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => windows,
+      openWindow: async (url: string) => {
+        opened.push(url);
+        return null;
+      },
+    },
+    registration: {
+      showNotification: async (title: string, options: Record<string, unknown>) => {
+        shown.push({ title, options });
+      },
+    },
   };
   const context: Record<string, unknown> = {
     self,
@@ -74,8 +110,31 @@ function loadWorker(network: (url: string) => Promise<Response>) {
     await done;
   }
 
+  // A push message arriving from our server (data: what the server sent, or null for an empty push).
+  async function push(data: unknown) {
+    let done: Promise<unknown> = Promise.resolve();
+    const event = {
+      data: data === null ? null : { json: () => (typeof data === "string" ? JSON.parse(data) : data) },
+      waitUntil: (p: Promise<unknown>) => (done = p),
+    };
+    listeners.push(event);
+    await done;
+  }
+
+  // The fan tapping a notification.
+  async function tap(data: unknown) {
+    let done: Promise<unknown> = Promise.resolve();
+    let closed = false;
+    listeners.notificationclick({
+      notification: { data, close: () => (closed = true) },
+      waitUntil: (p: Promise<unknown>) => (done = p),
+    });
+    await done;
+    return closed;
+  }
+
   const strategyFor = context.strategyFor as (r: Record<string, unknown>) => string;
-  return { request, install, tellLoaded, strategyFor, stores };
+  return { request, install, tellLoaded, strategyFor, stores, push, tap, windows, shown, opened };
 }
 
 const ORIGIN = "https://krikbuzz.test";
@@ -198,5 +257,59 @@ describe("offline helper: saving what a first visit loaded", () => {
     const w = loadWorker(online);
     await w.tellLoaded(`${ORIGIN}/match/demo`, "nope" as unknown as string[]);
     expect(w.stores.size).toBe(0);
+  });
+});
+
+describe("wicket alerts in the service worker", () => {
+  const alert = { title: "WICKET! India 87/3", body: "OUT! Kohli is bowled. (12.4 ov)", url: "/match/demo", tag: "wicket-demo" };
+
+  it("shows the wicket as a notification that replaces the last one and buzzes again", async () => {
+    const w = loadWorker(online);
+    await w.push(alert);
+    expect(w.shown).toHaveLength(1);
+    expect(w.shown[0].title).toBe("WICKET! India 87/3");
+    expect(w.shown[0].options).toMatchObject({ body: alert.body, tag: "wicket-demo", renotify: true, data: { url: "/match/demo" } });
+  });
+
+  it("stays quiet when the fan is already looking at that match", async () => {
+    const w = loadWorker(online);
+    w.windows.push(fakeWindow("/match/demo", true));
+    await w.push(alert);
+    expect(w.shown).toHaveLength(0);
+  });
+
+  it("still notifies when that match is open only in a background tab, or another page is in front", async () => {
+    const w = loadWorker(online);
+    w.windows.push(fakeWindow("/match/demo", false), fakeWindow("/", true));
+    await w.push(alert);
+    expect(w.shown).toHaveLength(1);
+  });
+
+  it("survives an empty or broken message", async () => {
+    const w = loadWorker(online);
+    await w.push(null);
+    await w.push("{not json");
+    expect(w.shown.map((n) => n.title)).toEqual(["Krikbuzz Live", "Krikbuzz Live"]);
+  });
+
+  it("tapping brings the open match forward, or opens it", async () => {
+    const w = loadWorker(online);
+    expect(await w.tap({ url: "/match/demo" })).toBe(true);
+    expect(w.opened).toEqual(["/match/demo"]);
+
+    const tab = fakeWindow("/match/demo", false);
+    w.windows.push(tab);
+    await w.tap({ url: "/match/demo" });
+    expect(tab.focusCalls).toBe(1);
+    expect(w.opened).toEqual(["/match/demo"]);
+  });
+
+  it("never opens another website from a notification", async () => {
+    const w = loadWorker(online);
+    await w.tap({ url: "https://evil.example/phish" });
+    await w.tap({ url: "//evil.example/phish" });
+    await w.push({ ...alert, url: "https://evil.example" });
+    expect(w.opened).toEqual(["/", "/"]);
+    expect(w.shown[0].options.data).toEqual({ url: "/" });
   });
 });

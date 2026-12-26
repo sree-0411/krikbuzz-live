@@ -81,4 +81,19 @@ CREATE TABLE IF NOT EXISTS moderation_reviews (
   disagrees   BOOLEAN NOT NULL,        -- the model leaned one way, the language model decided the other
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Phones and browsers that asked for a notification on every wicket in a match (web push).
+-- endpoint is the push service's address for that browser; p256dh and auth are its keys,
+-- used to encrypt the message so only that browser can read it.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id         BIGSERIAL PRIMARY KEY,
+  endpoint   TEXT NOT NULL,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  match_id   TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (endpoint, match_id)
+);
+CREATE INDEX IF NOT EXISTS push_match_idx ON push_subscriptions (match_id);
 `;

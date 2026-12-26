@@ -18,6 +18,8 @@ Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 | G2 Innings summary with 3 highlights | Done |
 | M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | Done: spinners while loading, empty and error states with retry, labelled forms, visible keyboard focus, a skip link, ball chips read aloud in words |
 | Bonus: offline scorecard (installable PWA) | Done: the last scorecard, leaderboard, summary and chat stay readable with no network |
+| Bonus: push notification on a wicket | Done: "Wicket alerts" on the match page sends a phone or desktop notification for every wicket, even with the page closed (web push) |
+| Bonus: voice "Ask the match" | Done: a microphone button in Ask types what you say, asks it, and reads the answer aloud (the browser's own speech recognition) |
 | G1 Several servers with Redis | Not built. The rate limiter and the announcements sit behind small interfaces so Redis can be added (see below) |
 
 ## Tech stack
@@ -57,6 +59,7 @@ The simulator starts with the server and creates the `demo` match by itself if i
 | `LLM_MAX_PER_MIN`, `GEMINI_MAX_PER_MIN`, `GROQ_MAX_PER_MIN` | Optional: the cap on calls per minute for each model (default 10). On moderation's model, background re-checks may use only half, so live moderation always has room |
 | `LLM_MAX_PER_DAY`, `GEMINI_MAX_PER_DAY`, `GROQ_MAX_PER_DAY` | Optional: the cap on calls per day for each model (defaults 1000 for Gemini, 95 for Groq, just under its free plan). On moderation's model, other work may use only 70% of the day. Counted since the server started |
 | `MODERATION_MODEL_TIMEOUT_MS` | Optional: how long the toxicity model may take before the message is let through (default 1200) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Optional: the signing keys for wicket alerts (make a pair with `npx web-push generate-vapid-keys`; the subject is a contact like `mailto:you@example.com`). Without them the "Wicket alerts" button is hidden |
 | `MODEL_CACHE_DIR`, `DISABLE_TOXICITY_MODEL` | Optional: where the toxicity model files are kept (default `.models/`), or `1` to skip loading it |
 
 ### Scripts
@@ -95,6 +98,9 @@ Errors always look like `{ "error": "message" }`.
 | `POST /api/matches/:id/chat` `{text}` | logged in | 201 `{ message }`. 429 past 5 messages per 10 s (with `Retry-After`), 422 if abusive (always, even for a muted fan), 403 with `Retry-After` if the fan is muted for repeated abuse, 400 if empty or over 500 characters |
 | `GET /api/matches/:id/chat?limit=` | anyone | The latest messages, oldest first |
 | `POST /api/matches/:id/ask` `{question}` | anyone | `{ answer, intent, answered }`. 200 even when it cannot answer (`answered: false`, "I can't answer that..."). 429 past 20 questions a minute |
+| `GET /api/push/key` | anyone | `{ publicKey }`: the key browsers need to sign up for wicket alerts, or `null` when alerts are not set up |
+| `POST /api/matches/:id/push` `{subscription}` | logged in | Turn on wicket alerts for this browser (the object from `pushManager.subscribe()`). Only real browser push services are accepted (Google, Mozilla, Microsoft, Apple), at most 10 devices per fan per match. 503 if the server has no push keys |
+| `DELETE /api/matches/:id/push` `{endpoint}`, `GET ...?endpoint=` | logged in | Turn them off, or `{ following }` for this browser |
 | `GET /api/matches/:id/summary?innings=` | anyone | Recap of a finished innings: `{ summary: { team, runs, wickets, overs, result, highlights: [3 lines], text, source } }`. Without `innings`, the latest finished one. 404 if none, 409 if still being played |
 
 ### WebSocket
@@ -174,6 +180,17 @@ the match page still shows the last scorecard, leaderboard, summary and chat, wi
 It never stores anything sent with a login token, any POST, or the live catch-up (`balls?since=`), which must fail for real when offline so the connection
 knows to reconnect. When the network returns, the live line reconnects and fills in every missed ball as usual.
 
+**Wicket alerts (web push).** A logged-in fan taps "Wicket alerts" on the match page; the browser asks permission and signs up with its own push service
+(Google, Mozilla, Microsoft or Apple), and we store that address in `push_subscriptions`. When the simulator saves a wicket, it announces the ball first,
+then in the background sends an encrypted message (signed with our VAPID keys) to each follower, 20 at a time. The message lives for 60 seconds at most
+(a late wicket is no use) and a newer wicket replaces an undelivered one. The service worker shows it as a notification, unless the fan is already looking
+at that match; tapping it opens the match. Addresses the push service says are gone (404/410) are deleted. We only ever send to the known push services,
+so nobody can make the server call an address of their choosing. On iPhone, web push works only after "Add to Home Screen", and the button says so.
+
+**Voice "Ask the match".** Where the browser has speech recognition (Chrome, Edge, Safari; not Firefox, which simply shows no microphone), a microphone
+button listens for one question, shows the words as they are heard, and asks it when you stop. The answer is read aloud with the browser's speech synthesis,
+with a "Play again" button. Nothing extra is installed and no key is needed; the answer comes from the same data-only Ask as typed questions.
+
 ## What breaks first at 100,000 fans
 
 Today everything runs as one server process. In the order things would give way:
@@ -202,7 +219,9 @@ src/server/ai/            language-model client, toxicity model, commentary, ask
 src/lib/commentary.ts     the built-in commentary line for a ball
 src/lib/predictions.ts    prediction rules (buckets, points, which over is open)
 src/lib/liveMatch.ts      the phone side: connect, catch up, retry
-public/sw.js              the offline helper (service worker)
+public/sw.js              the offline helper (service worker), which also shows wicket alerts
+src/server/push/          wicket alerts: push keys, allowed push services, followers, the sender
+src/lib/voice.ts          voice Ask: speech recognition and reading answers aloud
 src/server/db/            connection and table definitions
 tests/                    contract and unit tests
 ```

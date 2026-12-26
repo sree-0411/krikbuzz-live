@@ -1,5 +1,6 @@
 "use client";
 
+import { WicketAlerts } from "./WicketAlerts";
 import { Fragment, useState } from "react";
 import { ballLabel, ballSpoken, type Scoreboard } from "@/lib/cricket/scoreboard";
 import { gameResult, projectedScore, type GameScorecard, type TeamCard } from "@/lib/cricket/scorecard";
@@ -184,6 +185,7 @@ export function ScoreHeader({
               </span>
             )}
           </button>
+          <WicketAlerts matchId={match.id} />
         </div>
       </div>
 

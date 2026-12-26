@@ -6,6 +6,7 @@ import { publishBall } from "../realtime/publish";
 import { afterBallSaved } from "../predictions/service";
 import { templateCommentary } from "@/lib/commentary";
 import { enrichCommentary } from "../ai/commentary";
+import { notifyWicket } from "../push/wicket";
 
 // Bowls ONE more ball in a match: works out where the innings stands from the stored balls,
 // invents the next delivery, and saves it. Returns the new ball, or null if nothing was bowled.
@@ -37,6 +38,7 @@ export async function bowlNextBall(matchId: string, rng: Rng = Math.random): Pro
     if (match.looping && newGame && ball.innings >= 5) {
       await trimOldGames(matchId).catch((err) => console.error("[simulator] trimming old games failed:", err));
     }
+    if (ball.isWicket) void notifyWicket(match, [...balls, ball], ball); // background: phones that asked for wicket alerts
     enrichCommentary(matchId, ball); // background: a nicer AI line for notable balls, if a key is configured
     // Then, if an over just ended, score the fans' predictions (this never blocks or breaks the feed).
     await afterBallSaved(match, state, ball);
