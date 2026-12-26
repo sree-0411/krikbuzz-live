@@ -74,15 +74,30 @@ export function MatchList() {
           {matches.map((m) => (
             <li key={m.id}>
               <Link href={`/match/${m.id}`} className="match-link">
-                <span>
-                  <strong>
-                    {m.teamA} vs {m.teamB}
-                  </strong>
-                  <span className="muted small block">
-                    {m.score.battingTeam} {m.score.runs}/{m.score.wickets} ({m.score.overs} ov)
+                <span className="ml-main">
+                  <span className="ml-title">
+                    {m.teamA} <span className="vs">vs</span> {m.teamB}
+                  </span>
+                  <span className="ml-score">
+                    <strong>
+                      {m.score.battingTeam} {m.score.runs}/{m.score.wickets}
+                    </strong>{" "}
+                    <span className="muted">({m.score.overs} ov)</span>
                   </span>
                 </span>
-                <span className={`badge ${m.status === "live" ? "badge-live" : "badge-fan"}`}>{m.status}</span>
+                <span className="ml-side">
+                  {m.status === "live" ? (
+                    <span className="live-pill live-pill-light">
+                      <span className="live-dot" aria-hidden="true" />
+                      Live
+                    </span>
+                  ) : (
+                    <span className="badge badge-fan">{m.status}</span>
+                  )}
+                  <span className="ml-go" aria-hidden="true">
+                    Watch →
+                  </span>
+                </span>
               </Link>
             </li>
           ))}

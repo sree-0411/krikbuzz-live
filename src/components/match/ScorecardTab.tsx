@@ -1,13 +1,15 @@
 "use client";
 
 import type { GameScorecard, TeamCard } from "@/lib/cricket/scorecard";
+import type { MatchInfo } from "@/lib/cricket/types";
+import { teamShort, teamSlot } from "./chips";
 
 // Both teams side by side (stacked on a phone). A team that has not batted yet shows its playing XI.
-export function ScorecardTab({ card }: { card: GameScorecard }) {
+export function ScorecardTab({ match, card }: { match: MatchInfo; card: GameScorecard }) {
   return (
     <div className="side-by-side">
       {card.cards.map((c) => (
-        <TeamScorecard key={c.innings} card={c} />
+        <TeamScorecard key={c.innings} card={c} slot={teamSlot(match, c.team)} />
       ))}
     </div>
   );
@@ -15,12 +17,18 @@ export function ScorecardTab({ card }: { card: GameScorecard }) {
 
 const ROLE = (i: number) => (i < 6 ? "Batter" : "Bowler"); // the simulated squads: 1-6 bat, 7-11 bowl
 
-function TeamScorecard({ card }: { card: TeamCard }) {
+function TeamScorecard({ card, slot }: { card: TeamCard; slot: 1 | 2 }) {
   const headingId = `sc-${card.innings}`;
   return (
-    <section className="card team-card" aria-labelledby={headingId}>
+    <section className={`card team-card team-${slot}`} aria-labelledby={headingId}>
       <div className="team-card-head">
-        <h2 id={headingId}>{card.team}</h2>
+        <h2 id={headingId}>
+          <span className="team-badge team-badge-sm" aria-hidden="true">
+            {teamShort(card.team)}
+          </span>
+          {card.team}
+          {card.status === "batting" && <span className="bat-pill">batting</span>}
+        </h2>
         {card.status === "yet to bat" ? (
           <span className="muted">Yet to bat</span>
         ) : (
@@ -51,11 +59,21 @@ function TeamScorecard({ card }: { card: TeamCard }) {
               <thead>
                 <tr>
                   <th scope="col">Batter</th>
-                  <th scope="col" className="num">R</th>
-                  <th scope="col" className="num">B</th>
-                  <th scope="col" className="num">4s</th>
-                  <th scope="col" className="num">6s</th>
-                  <th scope="col" className="num">SR</th>
+                  <th scope="col" className="num">
+                    R
+                  </th>
+                  <th scope="col" className="num">
+                    B
+                  </th>
+                  <th scope="col" className="num">
+                    4s
+                  </th>
+                  <th scope="col" className="num">
+                    6s
+                  </th>
+                  <th scope="col" className="num">
+                    SR
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -118,10 +136,18 @@ function TeamScorecard({ card }: { card: TeamCard }) {
               <thead>
                 <tr>
                   <th scope="col">Bowler</th>
-                  <th scope="col" className="num">O</th>
-                  <th scope="col" className="num">R</th>
-                  <th scope="col" className="num">W</th>
-                  <th scope="col" className="num">Econ</th>
+                  <th scope="col" className="num">
+                    O
+                  </th>
+                  <th scope="col" className="num">
+                    R
+                  </th>
+                  <th scope="col" className="num">
+                    W
+                  </th>
+                  <th scope="col" className="num">
+                    Econ
+                  </th>
                 </tr>
               </thead>
               <tbody>

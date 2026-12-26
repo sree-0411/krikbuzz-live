@@ -7,6 +7,16 @@ import type { ChatMessage } from "@/lib/events";
 import { useAuth } from "./AuthProvider";
 
 const MAX_LENGTH = 500;
+const AVATAR_COLOURS = 6;
+
+// The same name always gets the same avatar colour (decoration only: the name is always written next to it).
+function avatarOf(name: string): { initial: string; tone: number } {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { initial: (name.trim()[0] ?? "?").toUpperCase(), tone: h % AVATAR_COLOURS };
+}
+
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // The match chat room. New messages arrive over the live line (the parent passes them in);
 // sending goes over a normal request so the server can check the rate limit and moderation.
@@ -58,8 +68,11 @@ export function ChatPanel({
   }
 
   return (
-    <section className="card" aria-labelledby="chat-heading">
-      <h2 id="chat-heading">Match chat</h2>
+    <section className="card play-card chat-card" id="chat-card" tabIndex={-1} aria-labelledby="chat-heading">
+      <div className="card-head">
+        <h2 id="chat-heading">Match chat</h2>
+        <span className="over-tag">5 msgs / 10 s</span>
+      </div>
 
       {messages === null ? (
         <div className="skeleton" role="status" aria-label="Loading the chat">
@@ -68,23 +81,45 @@ export function ChatPanel({
           <span className="sr-only">Loading the chat…</span>
         </div>
       ) : messages.length === 0 && pending.length === 0 ? (
-        <p className="muted">No messages yet. Say something about the match!</p>
+        <p className="muted chat-empty">No messages yet. Say something about the match!</p>
       ) : (
-        <ul className="chat-list" ref={listRef} role="log" aria-live="polite" aria-label="Match chat messages" tabIndex={0}>
-          {messages.map((m) => (
-            <li key={m.id} className={m.userId === user?.id ? "chat-mine" : undefined}>
-              <span className="chat-name">{m.userId === user?.id ? "You" : m.name}</span>
-              <span className="chat-time muted small">
-                {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              </span>
-              <span className="chat-text">{m.text}</span>
-            </li>
-          ))}
+        <ul
+          className="chat-list"
+          ref={listRef}
+          role="log"
+          aria-live="polite"
+          aria-label="Match chat messages"
+          tabIndex={0}
+        >
+          {messages.map((m) => {
+            const mine = m.userId === user?.id;
+            const av = avatarOf(m.name);
+            return (
+              <li key={m.id} className={mine ? "msg msg-mine" : "msg"}>
+                {!mine && (
+                  <span className={`avatar tone-${av.tone}`} aria-hidden="true">
+                    {av.initial}
+                  </span>
+                )}
+                <div className="bubble">
+                  <span className="chat-meta">
+                    <span className="chat-name">{mine ? "You" : m.name}</span>
+                    <span className="chat-time">{timeOf(m.createdAt)}</span>
+                  </span>
+                  <span className="chat-text">{m.text}</span>
+                </div>
+              </li>
+            );
+          })}
           {pending.map((p) => (
-            <li key={`pending-${p.key}`} className="chat-mine chat-pending">
-              <span className="chat-name">You</span>
-              <span className="chat-time muted small">Sending…</span>
-              <span className="chat-text">{p.text}</span>
+            <li key={`pending-${p.key}`} className="msg msg-mine chat-pending">
+              <div className="bubble">
+                <span className="chat-meta">
+                  <span className="chat-name">You</span>
+                  <span className="chat-time">Sending…</span>
+                </span>
+                <span className="chat-text">{p.text}</span>
+              </div>
             </li>
           ))}
         </ul>

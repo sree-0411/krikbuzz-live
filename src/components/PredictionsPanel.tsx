@@ -8,6 +8,7 @@ import { BUCKETS, nextOpenOver, type Bucket } from "@/lib/predictions";
 import { useAuth } from "./AuthProvider";
 
 const NOTICE_MS = 2000; // how long the "Locked in" message stays
+const HINT: Record<Bucket, string> = { "0-5": "Tight over", "6-10": "Steady", "11+": "Big over" };
 
 interface Prediction {
   innings: number;
@@ -78,9 +79,14 @@ export function PredictionsPanel({
     }
   }
 
+  const picked = already ? already.bucket : null;
+
   return (
-    <section className="card" aria-labelledby="predict-heading">
-      <h2 id="predict-heading">Predict the next over</h2>
+    <section className="card play-card" id="predict-card" tabIndex={-1} aria-labelledby="predict-heading">
+      <div className="card-head">
+        <h2 id="predict-heading">Predict the next over</h2>
+        {open && <span className="over-tag">Over {open.over + 1}</span>}
+      </div>
 
       {!user ? (
         <p className="muted">
@@ -93,23 +99,29 @@ export function PredictionsPanel({
             ? "This match is not live, so predictions are closed."
             : "Predictions open again when the next over can still be guessed (the next innings, if this is the last over)."}
         </p>
-      ) : already ? (
-        <p>
-          You picked <strong>{already.bucket}</strong> runs for over {open.over + 1}. Good luck! The result comes when the
-          over ends.
-        </p>
       ) : (
         <>
           <p className="muted small">
-            How many runs will come in <strong>over {open.over + 1}</strong>? Locked the moment its first ball is bowled.
+            {picked
+              ? "Locked in. The points arrive when the over ends."
+              : "How many runs will this over bring? Closes the moment its first ball is bowled."}
           </p>
-          <div className="actions" role="group" aria-label={`Runs in over ${open.over + 1}`}>
+          <div className="buckets" role="group" aria-label={`Runs in over ${open.over + 1}`}>
             {BUCKETS.map((b) => (
-              <button key={b} type="button" className="btn btn-accent" disabled={busy !== null} onClick={() => guess(b)}>
-                {busy === b ? "Saving…" : `${b} runs`}
+              <button
+                key={b}
+                type="button"
+                className={`bucket${picked === b ? " bucket-picked" : ""}`}
+                aria-pressed={picked === b}
+                disabled={busy !== null || picked !== null}
+                onClick={() => guess(b)}
+              >
+                <span className="bucket-runs">{b}</span>
+                <span className="bucket-hint">{busy === b ? "Saving…" : picked === b ? "Your pick" : HINT[b]}</span>
               </button>
             ))}
           </div>
+          <p className="points-rule small muted">Exact bucket +10 · one bucket away +3</p>
         </>
       )}
 
@@ -120,20 +132,27 @@ export function PredictionsPanel({
           </p>
         )}
       </div>
-      {loadError && <p className="alert" role="alert">{loadError}</p>}
+      {loadError && (
+        <p className="alert" role="alert">
+          {loadError}
+        </p>
+      )}
 
       {user && mine && mine.length > 0 && (
         <>
-          <h3 className="sub-heading">Your guesses</h3>
+          <h3 className="sub-heading">Your last guesses</h3>
           <ul className="guesses">
             {mine.slice(0, 5).map((p) => (
               <li key={`${p.innings}-${p.over}`}>
                 <span>
                   Over {p.over + 1}
-                  {p.innings > 1 && <span className="muted small"> (innings {p.innings})</span>}: <strong>{p.bucket}</strong>
+                  {p.innings > 1 && <span className="muted small"> · inn {p.innings}</span>}
                 </span>
-                <span className={p.points === null ? "muted" : p.points > 0 ? "pts pts-win" : "pts"}>
-                  {p.points === null ? "waiting" : `+${p.points} pts`}
+                <span className="guess-bucket">{p.bucket}</span>
+                <span
+                  className={`pts ${p.points === null ? "pts-wait" : p.points >= 10 ? "pts-win" : p.points > 0 ? "pts-near" : "pts-miss"}`}
+                >
+                  {p.points === null ? "waiting" : `+${p.points}`}
                 </span>
               </li>
             ))}

@@ -4,6 +4,7 @@ import type { Scoreboard } from "@/lib/cricket/scoreboard";
 import { currentPartnership, projectedScore, runsPerOver, type GameScorecard } from "@/lib/cricket/scorecard";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import { SummaryPanel } from "../SummaryPanel";
+import { teamSlot } from "./chips";
 import { OversChart } from "./OversChart";
 
 // The overview: who is in, the numbers that matter right now, the shape of the game, and the last recap.
@@ -26,6 +27,10 @@ export function SummaryTab({
   const fours = inningsBalls.filter((b) => b.runs === 4 && (b.extraType === null || b.extraType === "noball")).length;
   const sixes = inningsBalls.filter((b) => b.runs === 6 && (b.extraType === null || b.extraType === "noball")).length;
   const dots = inningsBalls.filter((b) => b.isLegal && b.runs + b.extraRuns === 0).length;
+  const overBars = runsPerOver(balls, sb.innings);
+  const lastFive = overBars.slice(-5);
+  const lastFiveRuns = lastFive.reduce((n, o) => n + o.runs, 0);
+  const lastFiveWkts = lastFive.reduce((n, o) => n + o.wickets, 0);
 
   return (
     <div className="summary-grid">
@@ -40,9 +45,15 @@ export function SummaryTab({
               <thead>
                 <tr>
                   <th scope="col">Batter</th>
-                  <th scope="col" className="num">R</th>
-                  <th scope="col" className="num">B</th>
-                  <th scope="col" className="num">SR</th>
+                  <th scope="col" className="num">
+                    R
+                  </th>
+                  <th scope="col" className="num">
+                    B
+                  </th>
+                  <th scope="col" className="num">
+                    SR
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -64,7 +75,8 @@ export function SummaryTab({
             </table>
             {partnership && (
               <p className="small">
-                Partnership <strong>{partnership.runs}</strong> <span className="muted">({partnership.balls} balls)</span>
+                Partnership <strong>{partnership.runs}</strong>{" "}
+                <span className="muted">({partnership.balls} balls)</span>
               </p>
             )}
             {(() => {
@@ -86,7 +98,7 @@ export function SummaryTab({
       <section className="card" aria-labelledby="numbers-heading">
         <h2 id="numbers-heading">Key numbers</h2>
         <dl className="key-numbers">
-          <div>
+          <div className="kn-hot">
             <dt>Run rate</dt>
             <dd>{sb.runRate.toFixed(2)}</dd>
           </div>
@@ -100,6 +112,14 @@ export function SummaryTab({
             <div>
               <dt>Projected at this rate</dt>
               <dd>{projected}</dd>
+            </div>
+          )}
+          {lastFive.length > 0 && (
+            <div>
+              <dt>Last {lastFive.length === 1 ? "over" : `${lastFive.length} overs`}</dt>
+              <dd>
+                {lastFiveRuns}/{lastFiveWkts}
+              </dd>
             </div>
           )}
           <div>
@@ -124,7 +144,9 @@ export function SummaryTab({
         <h2 id="manhattan-heading">Runs per over</h2>
         <OversChart
           overs={match.oversLimit}
-          series={card.cards.filter((c) => c.status !== "yet to bat").map((c) => ({ team: c.team, bars: runsPerOver(balls, c.innings) }))}
+          series={card.cards
+            .filter((c) => c.status !== "yet to bat")
+            .map((c) => ({ team: c.team, slot: teamSlot(match, c.team), bars: runsPerOver(balls, c.innings) }))}
         />
       </section>
 

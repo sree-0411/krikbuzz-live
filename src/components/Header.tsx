@@ -12,6 +12,16 @@ export function Header() {
     <header className="site-header">
       <div className="container header-inner">
         <Link href="/" className="brand">
+          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" className="brand-ball">
+            <circle cx="12" cy="12" r="10" fill="#e23b3b" />
+            <path
+              d="M7 4.6c2.2 2 3.4 4.6 3.4 7.4S9.2 17.4 7 19.4M17 4.6c-2.2 2-3.4 4.6-3.4 7.4s1.2 5.4 3.4 7.4"
+              fill="none"
+              stroke="#fff"
+              strokeWidth="1.3"
+              strokeDasharray="1.6 1.4"
+            />
+          </svg>
           Krikbuzz <span>Live</span>
         </Link>
         <nav aria-label="Main">

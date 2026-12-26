@@ -8,9 +8,17 @@ export function HomeContent() {
   const { user, loading } = useAuth();
 
   return (
-    <div className="card">
-      <h1>Krikbuzz Live</h1>
-      <p className="muted">A live cricket match centre: ball-by-ball scores, predictions, chat and AI commentary.</p>
+    <div className="card home-hero">
+      <h1>
+        Every ball, <span className="hl">live</span>.
+      </h1>
+      <p className="home-sub">Ball-by-ball scores, AI commentary, over predictions and a fan chat, all in one place.</p>
+      <ul className="feature-pills" aria-label="What you can do">
+        <li>Live scorecard</li>
+        <li>Predict the next over</li>
+        <li>Fan chat</li>
+        <li>Ask the match</li>
+      </ul>
 
       {loading ? (
         <Spinner label="Checking your login…" />

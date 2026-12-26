@@ -8,6 +8,7 @@ import { buildScorecard, gameOf } from "@/lib/cricket/scorecard";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
+import { nextOpenOver } from "@/lib/predictions";
 import { useOnline } from "@/lib/useOnline";
 import { ChatPanel } from "./ChatPanel";
 import { LeaderboardPanel } from "./LeaderboardPanel";
@@ -38,6 +39,7 @@ const TABS: { key: TabKey; label: string }[] = [
 const isTab = (v: string): v is TabKey => TABS.some((t) => t.key === v);
 const NOTICE_MS = 4000; // how long the "back online" message stays
 const CHAT_KEPT = 100; // messages kept on screen
+const RECENT_BALLS = 12; // balls in the "Recent" strip of the score header
 
 // Adds messages to the chat without duplicates (a message can arrive both live and from the history).
 function mergeChat(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -81,7 +83,12 @@ export function MatchCentre({ id }: { id: string }) {
             else if (event.type === "commentary") {
               // the AI's nicer line for a ball we already show
               setData((d) =>
-                d ? { ...d, balls: d.balls.map((b) => (b.seq === event.seq ? { ...b, commentary: event.commentary } : b)) } : d,
+                d
+                  ? {
+                      ...d,
+                      balls: d.balls.map((b) => (b.seq === event.seq ? { ...b, commentary: event.commentary } : b)),
+                    }
+                  : d,
               );
             } else {
               setLeaderboard(event.leaderboard);
@@ -174,6 +181,15 @@ export function MatchCentre({ id }: { id: string }) {
     if (newBalls.length > 0) setData((d) => (d ? { ...d, balls: mergeBalls(d.balls, newBalls) } : d));
   }
 
+  // The header's "Predict" and "Chat" buttons: bring that card into view and put the keyboard there.
+  function jump(to: "predict" | "chat") {
+    const section = document.getElementById(to === "predict" ? "predict-card" : "chat-card");
+    if (!section) return;
+    section.scrollIntoView({ block: "start" });
+    const target = section.querySelector<HTMLElement>(to === "predict" ? ".bucket:not(:disabled)" : "#chat-text");
+    (target ?? section).focus({ preventScroll: true });
+  }
+
   if (loadError) {
     return (
       <div className="card">
@@ -211,9 +227,8 @@ export function MatchCentre({ id }: { id: string }) {
   const { first } = gameOf(sb.innings);
   const gameBalls = balls.filter((b) => b.innings >= first); // only the game being played
   const card = buildScorecard(match, gameBalls);
-  const inningsBalls = balls.filter((b) => b.innings === sb.innings);
-  const lastBall = inningsBalls.at(-1);
-  const thisOver = lastBall && !sb.finished ? inningsBalls.filter((b) => b.over === lastBall.over) : [];
+  const recent = balls.filter((b) => b.innings === sb.innings).slice(-RECENT_BALLS);
+  const open = match.status === "live" ? nextOpenOver(match, balls) : null;
 
   return (
     <div className="match-page">
@@ -242,38 +257,46 @@ export function MatchCentre({ id }: { id: string }) {
         liveStatus={status}
         sb={sb}
         card={card}
-        thisOver={thisOver}
+        recent={recent}
         hasBalls={gameBalls.length > 0}
+        predictOver={open ? open.over + 1 : null}
+        onJump={jump}
       />
 
-      <div className="match-layout">
-        <div className="match-main">
-          <div className="tabs-bar">
-            <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
-          </div>
-          {TABS.map((t) => (
-            <div
-              key={t.key}
-              role="tabpanel"
-              id={`match-panel-${t.key}`}
-              aria-labelledby={`match-tab-${t.key}`}
-              hidden={t.key !== tab}
-              tabIndex={0}
-              className="tab-panel"
-            >
-              {t.key === tab &&
-                (t.key === "summary" ? (
-                  <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
-                ) : t.key === "scorecard" ? (
-                  <ScorecardTab card={card} />
-                ) : (
-                  <CommentaryTab balls={gameBalls} card={card} currentInnings={sb.innings} />
-                ))}
-            </div>
-          ))}
+      {/* the match itself: one view at a time, its cards side by side */}
+      <div className="match-board">
+        <div className="tabs-bar">
+          <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
         </div>
+        {TABS.map((t) => (
+          <div
+            key={t.key}
+            role="tabpanel"
+            id={`match-panel-${t.key}`}
+            aria-labelledby={`match-tab-${t.key}`}
+            hidden={t.key !== tab}
+            tabIndex={0}
+            className="tab-panel"
+          >
+            {t.key === tab &&
+              (t.key === "summary" ? (
+                <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
+              ) : t.key === "scorecard" ? (
+                <ScorecardTab match={match} card={card} />
+              ) : (
+                <CommentaryTab match={match} balls={gameBalls} card={card} currentInnings={sb.innings} />
+              ))}
+          </div>
+        ))}
+      </div>
 
-        <aside className="match-side" aria-label="Play along">
+      {/* below it, the fan side of the page: three cards of equal height, side by side */}
+      <section className="play" aria-labelledby="play-heading">
+        <div className="section-head">
+          <h2 id="play-heading">Play along</h2>
+          <p className="muted small">Guess the next over, climb the leaderboard and talk to other fans.</p>
+        </div>
+        <div className="play-grid">
           <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
           <LeaderboardPanel entries={leaderboard} error={boardError} />
           <ChatPanel
@@ -281,9 +304,10 @@ export function MatchCentre({ id }: { id: string }) {
             messages={chat}
             onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
           />
-          <SimulatePanel matchId={match.id} onBowled={showBowled} onDrop={(ms) => connection.current?.dropFor(ms)} />
-        </aside>
-      </div>
+        </div>
+      </section>
+
+      <SimulatePanel matchId={match.id} onBowled={showBowled} onDrop={(ms) => connection.current?.dropFor(ms)} />
 
       <AskFab matchId={match.id} />
     </div>

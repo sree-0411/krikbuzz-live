@@ -1,23 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OverBar } from "@/lib/cricket/scorecard";
 
 interface Series {
   team: string;
+  slot: 1 | 2; // the team's colour, the same everywhere on the page
   bars: OverBar[];
 }
 
-const W = 640;
-const H = 220;
+const MIN_W = 520; // narrower screens scroll sideways instead of shrinking the text
+const H = 240;
 const PAD = { top: 16, right: 8, bottom: 28, left: 30 };
 const BAR_MAX = 14; // thin bars: never fill the slot
 const GAP = 2; // surface gap between the two teams' bars
 
 // "Manhattan": runs in each over, the two innings of this game side by side.
-// Colour follows the team (first innings = series 1, second = series 2), never the rank.
+// Colour follows the team (team A = series 1, team B = series 2), never the batting order or the rank.
 export function OversChart({ series, overs }: { series: Series[]; overs: number }) {
   const [hover, setHover] = useState<number | null>(null);
+  // Drawn at the real pixel width, so the text stays 11px on a phone and on a wide screen alike.
+  const wrap = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(640);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setW(Math.max(MIN_W, Math.round(entry.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const shown = series.filter((s) => s.bars.length > 0);
   const maxRuns = Math.max(6, ...shown.flatMap((s) => s.bars.map((b) => b.runs)));
   const top = Math.ceil(maxRuns / 5) * 5;
@@ -37,9 +48,9 @@ export function OversChart({ series, overs }: { series: Series[]; overs: number 
   return (
     <div className="viz-root">
       <ul className="legend" aria-label="Legend">
-        {shown.map((s, i) => (
+        {shown.map((s) => (
           <li key={s.team}>
-            <span className={`swatch series-${i + 1}`} aria-hidden="true" />
+            <span className={`swatch series-${s.slot}`} aria-hidden="true" />
             {s.team}
           </li>
         ))}
@@ -51,7 +62,7 @@ export function OversChart({ series, overs }: { series: Series[]; overs: number 
         role="group"
         aria-label="Runs per over chart, scrolls sideways on small screens"
       >
-        <div className="chart-wrap">
+        <div className="chart-wrap" ref={wrap}>
           <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Runs scored in each over" className="chart">
             {ticks.map((t) => (
               <g key={t}>
@@ -77,7 +88,7 @@ export function OversChart({ series, overs }: { series: Series[]; overs: number 
                       <g key={s.team}>
                         <path
                           d={d}
-                          className={`bar series-${i + 1}${hover !== null && hover !== over ? " dim" : ""}`}
+                          className={`bar series-${s.slot}${hover !== null && hover !== over ? " dim" : ""}`}
                         />
                         {bar.wickets > 0 && (
                           <circle cx={x + barW / 2} cy={y(bar.runs) - 6} r={3.5} className="wicket-dot" />
@@ -118,7 +129,7 @@ export function OversChart({ series, overs }: { series: Series[]; overs: number 
                 const bar = barAt(i, hover);
                 return (
                   <span key={s.team}>
-                    <span className={`swatch series-${i + 1}`} aria-hidden="true" /> {s.team}:{" "}
+                    <span className={`swatch series-${s.slot}`} aria-hidden="true" /> {s.team}:{" "}
                     {bar
                       ? `${bar.runs} run${bar.runs === 1 ? "" : "s"}${bar.wickets ? `, ${bar.wickets} wkt` : ""}`
                       : "not bowled"}
