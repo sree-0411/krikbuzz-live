@@ -67,7 +67,13 @@ describe("how many fans are watching", () => {
     const plain = await connect("demo"); // like a test client that expects nothing but balls
     const elsewhere = await connect("other", "&presence=1");
 
-    await until(() => ofType(a, "presence").length > 0 && ofType(b, "presence").length > 0);
+    // each match sends its own count on its own timer, so wait for both matches
+    await until(
+      () =>
+        ofType(a, "presence").length > 0 &&
+        ofType(b, "presence").length > 0 &&
+        ofType(elsewhere, "presence").length > 0,
+    );
     // three joins close together are sent as one count, not three
     expect(ofType(a, "presence")).toEqual([{ type: "presence", matchId: "demo", watchers: 3 }]);
     expect(ofType(b, "presence")).toEqual([{ type: "presence", matchId: "demo", watchers: 3 }]);
