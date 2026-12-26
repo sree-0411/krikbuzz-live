@@ -5,6 +5,7 @@ import { useRef } from "react";
 export interface TabDef<K extends string> {
   key: K;
   label: string;
+  badge?: number; // a count shown after the label, e.g. new chat messages (hidden at 0)
 }
 
 // Accessible tabs: arrow keys, Home and End move between tabs; only the active tab is in the Tab order.
@@ -56,6 +57,12 @@ export function Tabs<K extends string>({
           }}
         >
           {t.label}
+          {t.badge ? (
+            <span className="count-badge">
+              {t.badge > 99 ? "99+" : t.badge}
+              <span className="sr-only"> new</span>
+            </span>
+          ) : null}
         </button>
       ))}
     </div>

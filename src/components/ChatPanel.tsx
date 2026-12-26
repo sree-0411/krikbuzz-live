@@ -61,6 +61,23 @@ export function ChatPanel({
     if (el && atBottom) el.scrollTop = el.scrollHeight;
   }, [count, atBottom]);
 
+  // The list can be hidden (another tab, a closed sheet) and has no height then. When it appears
+  // or changes size, go to the newest message again, unless the fan had scrolled up to read.
+  const atBottomNow = useRef(true);
+  useEffect(() => {
+    atBottomNow.current = atBottom;
+  });
+  const listShown = messages !== null && count > 0;
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottomNow.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [listShown]);
+
   function onScroll() {
     const el = listRef.current;
     if (!el) return;

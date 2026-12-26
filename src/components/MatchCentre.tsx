@@ -32,17 +32,19 @@ interface Snapshot {
   lastSeq: number;
 }
 
-type TabKey = "summary" | "scorecard" | "commentary";
+type TabKey = "summary" | "scorecard" | "commentary" | "chat";
+// Chat is a fourth tab on wide screens; on phones and tablets it is a sheet from the Chat button instead.
 const TABS: { key: TabKey; label: string }[] = [
   { key: "summary", label: "Summary" },
   { key: "scorecard", label: "Scorecard" },
   { key: "commentary", label: "Commentary" },
+  { key: "chat", label: "Chat" },
 ];
 const isTab = (v: string): v is TabKey => TABS.some((t) => t.key === v);
 const NOTICE_MS = 4000; // how long the "back online" message stays
 const CHAT_KEPT = 100; // messages kept on screen
 const RECENT_BALLS = 12; // balls in the "Recent" strip of the score header
-const WIDE = "(min-width: 1100px)"; // the same width as in globals.css: chat as a card on the page, not a sheet
+const WIDE = "(min-width: 1100px)"; // the same width as in globals.css: chat as a tab, not a sheet
 
 // Adds messages to the chat without duplicates (a message can arrive both live and from the history).
 function mergeChat(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -65,7 +67,7 @@ export function MatchCentre({ id }: { id: string }) {
   const [watchers, setWatchers] = useState<number | null>(null);
   const [chatOpen, setChatOpen] = useState(false); // the chat sheet on phones and tablets
   const [unread, setUnread] = useState(0); // chat messages from others that arrived while the chat was out of sight
-  const [chatOnScreen, setChatOnScreen] = useState(false); // wide screens: is the chat card scrolled into view?
+  const [chatOnScreen, setChatOnScreen] = useState(false); // wide screens: is the chat tab open and on screen?
   const online = useOnline();
   const wide = useMediaQuery(WIDE);
   const { user } = useAuth();
@@ -148,8 +150,8 @@ export function MatchCentre({ id }: { id: string }) {
     myId.current = user?.id ?? null;
   });
 
-  // Wide screens: the chat is a card on the page, so it can be scrolled out of sight.
-  // Watch whether it is on screen; seeing it clears the new-message count.
+  // Wide screens: the chat is a tab, so it is out of sight while another tab is open or the page is
+  // scrolled away. Watch whether it is on screen; seeing it clears the new-message count.
   const ready = data !== null;
   useEffect(() => {
     const card = document.getElementById("chat-card");
@@ -224,8 +226,9 @@ export function MatchCentre({ id }: { id: string }) {
   function openChat() {
     setUnread(0);
     if (wide) {
-      // the chat is a card on the page: bring it into view and put the keyboard there
-      document.getElementById("chat-card")?.scrollIntoView({ block: "center" });
+      // the chat is a tab: open it, bring it into view and put the keyboard there
+      chooseTab("chat");
+      requestAnimationFrame(() => document.querySelector(".tabs-bar")?.scrollIntoView({ block: "start" }));
     } else setChatOpen(true);
     // after the sheet has started to open, so the field can take focus
     requestAnimationFrame(() =>
@@ -286,10 +289,26 @@ export function MatchCentre({ id }: { id: string }) {
   const card = buildScorecard(match, gameBalls);
   const recent = balls.filter((b) => b.innings === sb.innings).slice(-RECENT_BALLS);
   const open = match.status === "live" ? nextOpenOver(match, balls) : null;
+  const tabs = wide
+    ? TABS.map((t) => (t.key === "chat" ? { ...t, badge: unread } : t))
+    : TABS.filter((t) => t.key !== "chat");
+  const shown: TabKey = tab === "chat" && !wide ? "summary" : tab; // a #chat link on a phone opens the match
   const lastMsg = chat?.at(-1);
   const latestChat = lastMsg
     ? { id: lastMsg.id, name: lastMsg.userId === user?.id ? "You" : lastMsg.name, text: lastMsg.text }
     : null;
+
+  // One chat, shown in the Chat tab on wide screens or in the slide-up sheet on smaller ones.
+  const chatPanel = (
+    <ChatPanel
+      matchId={match.id}
+      messages={chat}
+      onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
+      watchers={watchers}
+      onClose={wide ? undefined : closeChat}
+      inputRef={chatInput}
+    />
+  );
 
   return (
     <div className="match-page">
@@ -329,59 +348,58 @@ export function MatchCentre({ id }: { id: string }) {
       {/* the match itself: one view at a time, its cards side by side */}
       <div className="match-board">
         <div className="tabs-bar">
-          <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
+          <Tabs tabs={tabs} active={shown} onChange={chooseTab} idPrefix="match" label="Match views" />
         </div>
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <div
             key={t.key}
             role="tabpanel"
             id={`match-panel-${t.key}`}
             aria-labelledby={`match-tab-${t.key}`}
-            hidden={t.key !== tab}
+            hidden={t.key !== shown}
             tabIndex={0}
             className="tab-panel"
           >
-            {t.key === tab &&
+            {/* the chat stays mounted while hidden, so a half-typed message survives switching tabs */}
+            {t.key === "chat" ? (
+              <ChatTab>{chatPanel}</ChatTab>
+            ) : (
+              t.key === shown &&
               (t.key === "summary" ? (
                 <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
               ) : t.key === "scorecard" ? (
                 <ScorecardTab match={match} card={card} />
               ) : (
                 <CommentaryTab match={match} balls={gameBalls} card={card} currentInnings={sb.innings} />
-              ))}
+              ))
+            )}
           </div>
         ))}
       </div>
 
-      {/* the fan side: predict, leaderboard and chat side by side, the same height (wide screens).
-          On phones and tablets the chat is a sheet that slides up from the Chat button instead. */}
+      {/* the fan side: predict and leaderboard side by side, the same height */}
       <section className="play" aria-labelledby="play-heading">
         <div className="section-head">
           <h2 id="play-heading">Play along</h2>
-          <p className="muted small">Guess the next over, climb the leaderboard and talk to other fans.</p>
+          <p className="muted small">Guess the next over and climb the leaderboard.</p>
         </div>
         <div className="play-grid">
           <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
           <LeaderboardPanel entries={leaderboard} error={boardError} />
-          <aside
-            className={`chat-dock${chatOpen ? " open" : ""}`}
-            aria-label="Match chat"
-            inert={!wide && !chatOpen}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && !wide && chatOpen) closeChat();
-            }}
-          >
-            <ChatPanel
-              matchId={match.id}
-              messages={chat}
-              onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
-              watchers={watchers}
-              onClose={wide ? undefined : closeChat}
-              inputRef={chatInput}
-            />
-          </aside>
         </div>
       </section>
+      {!wide && (
+        <aside
+          className={`chat-dock${chatOpen ? " open" : ""}`}
+          aria-label="Match chat"
+          inert={!chatOpen}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && chatOpen) closeChat();
+          }}
+        >
+          {chatPanel}
+        </aside>
+      )}
       {chatOpen && !wide && <div className="sheet-backdrop" aria-hidden="true" onClick={closeChat} />}
 
       <SimulatePanel matchId={match.id} onBowled={showBowled} onDrop={(ms) => connection.current?.dropFor(ms)} />
@@ -402,6 +420,25 @@ export function MatchCentre({ id }: { id: string }) {
         </button>
         <AskFab matchId={match.id} />
       </div>
+    </div>
+  );
+}
+
+// The Chat tab: the conversation, with the house rules beside it.
+function ChatTab({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="chat-tab">
+      {children}
+      <section className="card chat-rules" aria-labelledby="chat-rules-heading">
+        <h2 id="chat-rules-heading">Chat rules</h2>
+        <ul>
+          <li>Up to 5 messages every 10 seconds.</li>
+          <li>Abuse, threats and hate are blocked before anyone sees them.</li>
+          <li>Repeated abuse mutes you for a minute.</li>
+          <li>Talk cricket, cheer your side, keep it friendly.</li>
+        </ul>
+        <p className="muted small">Ask the match (bottom right) answers questions about the score.</p>
+      </section>
     </div>
   );
 }
