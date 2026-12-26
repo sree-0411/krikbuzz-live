@@ -5,6 +5,21 @@ There is no video. A ball simulator drives an always-live demo match (`demo`), o
 
 Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 
+Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Test logins
+
+On the live site:
+
+| Role | Email | Password | Can do |
+|---|---|---|---|
+| Fan | `test.fan@example.com` | `TestFan-32z8Lp6h` | Predict, chat, wicket alerts, Ask |
+| Admin | `test.admin@example.com` | `TestAdmin-ssZybURq` | Everything a fan can, plus bowling balls on demand (Simulate panel, `POST /api/matches/demo/simulate`) and changing roles (`/admin`) |
+
+You can also sign up with any email: every new account is a fan. Watching the match and Ask the match need no login.
+
+Running locally, `npm run seed` creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in your `.env`; sign up for fan accounts.
+
 ## Status
 
 | Area | State |
