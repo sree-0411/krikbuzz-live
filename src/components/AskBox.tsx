@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ApiClientError, apiFetch } from "@/lib/api";
-import { recognizerClass, speak, stopSpeaking, transcriptOf, voiceErrorMessage, type Recognizer } from "@/lib/voice";
+import { recognizerClass, transcriptOf, voiceErrorMessage, type Recognizer } from "@/lib/voice";
 
 interface Reply {
   question: string;
@@ -32,14 +32,8 @@ export function AskBox({ matchId, inDialog = false, inputRef }: { matchId: strin
   const [listening, setListening] = useState(false);
   const recognizer = useRef<Recognizer | null>(null);
 
-  // closing the pop-up (or leaving the page) stops listening and talking
-  useEffect(
-    () => () => {
-      recognizer.current?.abort();
-      stopSpeaking();
-    },
-    [],
-  );
+  // closing the pop-up (or leaving the page) stops listening
+  useEffect(() => () => recognizer.current?.abort(), []);
 
   async function ask(question: string, spoken = false) {
     const q = question.trim();
@@ -49,7 +43,6 @@ export function AskBox({ matchId, inDialog = false, inputRef }: { matchId: strin
     try {
       const r = await apiFetch<{ answer: string; answered: boolean }>(`/api/matches/${matchId}/ask`, { body: { question: q } });
       setReplies((list) => [{ question: q, answer: r.answer, answered: r.answered, spoken }, ...list].slice(0, 5));
-      if (spoken) speak(r.answer, navigator.language); // asked out loud, answered out loud
       setText("");
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not get an answer");
@@ -65,7 +58,6 @@ export function AskBox({ matchId, inDialog = false, inputRef }: { matchId: strin
     }
     const Recognition = recognizerClass();
     if (!Recognition || busy) return;
-    stopSpeaking();
     setError(null);
     const rec = new Recognition();
     rec.lang = navigator.language || "en-IN";
@@ -186,11 +178,6 @@ export function AskBox({ matchId, inDialog = false, inputRef }: { matchId: strin
                 </p>
                 <p className={r.answered ? "a" : "a muted"}>
                   {r.answer}
-                  {r.spoken && (
-                    <button type="button" className="replay-btn" onClick={() => speak(r.answer, navigator.language)}>
-                      Play again
-                    </button>
-                  )}
                 </p>
               </li>
             ))}

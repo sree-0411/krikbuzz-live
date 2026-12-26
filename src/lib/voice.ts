@@ -1,4 +1,4 @@
-// Speaking a question to "Ask the match", and hearing the answer. Uses the browser's own speech
+// Speaking a question to "Ask the match". The answer is shown as text. Uses the browser's own speech
 // recognition (Chrome, Edge, Safari); nothing is installed and no key is needed. Firefox has none,
 // so the microphone button is simply not shown there.
 
@@ -50,19 +50,4 @@ export function voiceErrorMessage(code: string): string | null {
     default:
       return "Couldn't understand that. Try again, or type your question.";
   }
-}
-
-// Reads an answer aloud. Returns false if this browser cannot speak.
-export function speak(text: string, lang?: string): boolean {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
-  window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  if (lang) u.lang = lang;
-  u.rate = 1.05;
-  window.speechSynthesis.speak(u);
-  return true;
-}
-
-export function stopSpeaking() {
-  if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
 }

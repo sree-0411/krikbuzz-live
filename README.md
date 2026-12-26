@@ -19,7 +19,7 @@ Live: https://krikbuzz-live-production-995cfa25.up.railway.app
 | M7 Product quality (loading, empty, error states, keyboard and screen-reader basics) | Done: spinners while loading, empty and error states with retry, labelled forms, visible keyboard focus, a skip link, ball chips read aloud in words |
 | Bonus: offline scorecard (installable PWA) | Done: the last scorecard, leaderboard, summary and chat stay readable with no network |
 | Bonus: push notification on a wicket | Done: "Wicket alerts" on the match page sends a phone or desktop notification for every wicket, even with the page closed (web push) |
-| Bonus: voice "Ask the match" | Done: a microphone button in Ask types what you say, asks it, and reads the answer aloud (the browser's own speech recognition) |
+| Bonus: voice "Ask the match" | Done: a microphone button in Ask types what you say, and asks it; the answer is shown as text (the browser's own speech recognition) |
 | G1 Several servers with Redis | Not built. The rate limiter and the announcements sit behind small interfaces so Redis can be added (see below) |
 
 ## Tech stack
@@ -188,8 +188,8 @@ at that match; tapping it opens the match. Addresses the push service says are g
 so nobody can make the server call an address of their choosing. On iPhone, web push works only after "Add to Home Screen", and the button says so.
 
 **Voice "Ask the match".** Where the browser has speech recognition (Chrome, Edge, Safari; not Firefox, which simply shows no microphone), a microphone
-button listens for one question, shows the words as they are heard, and asks it when you stop. The answer is read aloud with the browser's speech synthesis,
-with a "Play again" button. Nothing extra is installed and no key is needed; the answer comes from the same data-only Ask as typed questions.
+button listens for one question, shows the words as they are heard, and asks it when you stop. The answer is shown as text, like a typed question; reading it aloud was tried and dropped, because
+a robotic voice over a live match felt worse than reading. Nothing extra is installed and no key is needed; the answer comes from the same data-only Ask as typed questions.
 
 ## What breaks first at 100,000 fans
 
@@ -221,7 +221,7 @@ src/lib/predictions.ts    prediction rules (buckets, points, which over is open)
 src/lib/liveMatch.ts      the phone side: connect, catch up, retry
 public/sw.js              the offline helper (service worker), which also shows wicket alerts
 src/server/push/          wicket alerts: push keys, allowed push services, followers, the sender
-src/lib/voice.ts          voice Ask: speech recognition and reading answers aloud
+src/lib/voice.ts          voice Ask: speech recognition
 src/server/db/            connection and table definitions
 tests/                    contract and unit tests
 ```

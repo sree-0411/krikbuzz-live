@@ -770,8 +770,4 @@ input:focus-visible { outline: none; }
   100% { box-shadow: 0 0 0 12px rgba(220, 38, 38, 0); }
 }
 .replies .said { margin-right: 0.35rem; }
-.replay-btn {
-  display: inline-block; margin-left: 0.5rem; font: inherit; font-size: 0.8rem; font-weight: 700;
-  color: var(--brand, #1d5fd6); background: none; border: 0; padding: 0.25rem 0.1rem; cursor: pointer; text-decoration: underline;
-}
 @media (prefers-reduced-motion: reduce) { .mic-on { animation: none; } }
