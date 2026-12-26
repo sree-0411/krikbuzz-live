@@ -13,7 +13,8 @@ const EXAMPLES = ["Who is the top scorer?", "What is the run rate?", "How many w
 const MAX_LENGTH = 300;
 
 // "Ask the match": type a question, get an answer worked out from the match data (or an honest "I can't answer that").
-export function AskBox({ matchId }: { matchId: string }) {
+// `inDialog`: shown inside the "Ask the match" pop-up, which brings its own heading and frame.
+export function AskBox({ matchId, inDialog = false, inputRef }: { matchId: string; inDialog?: boolean; inputRef?: React.Ref<HTMLInputElement> }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +36,10 @@ export function AskBox({ matchId }: { matchId: string }) {
     }
   }
 
+  const Frame = inDialog ? "div" : "section";
   return (
-    <section className="card" aria-labelledby="ask-heading">
-      <h2 id="ask-heading">Ask the match</h2>
+    <Frame className={inDialog ? "ask-body" : "card"} aria-labelledby={inDialog ? undefined : "ask-heading"}>
+      {!inDialog && <h2 id="ask-heading">Ask the match</h2>}
       <p className="muted small">Answers come from the real match data. If the data cannot answer, it says so.</p>
 
       <form
@@ -53,6 +55,7 @@ export function AskBox({ matchId }: { matchId: string }) {
         </label>
         <input
           id="ask-text"
+          ref={inputRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={MAX_LENGTH}
@@ -88,6 +91,6 @@ export function AskBox({ matchId }: { matchId: string }) {
           </ul>
         )}
       </div>
-    </section>
+    </Frame>
   );
 }

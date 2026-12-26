@@ -2,18 +2,23 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, apiFetch } from "@/lib/api";
-import { computeScoreboard, ballLabel, ballSpoken } from "@/lib/cricket/scoreboard";
+import { computeScoreboard } from "@/lib/cricket/scoreboard";
 import { mergeBalls } from "@/lib/cricket/merge";
+import { buildScorecard, gameOf } from "@/lib/cricket/scorecard";
 import type { Ball, MatchInfo } from "@/lib/cricket/types";
 import type { ChatMessage, LeaderboardEntry } from "@/lib/events";
 import { LiveMatchConnection, type LiveStatus } from "@/lib/liveMatch";
 import { useOnline } from "@/lib/useOnline";
-import { AskBox } from "./AskBox";
 import { ChatPanel } from "./ChatPanel";
 import { LeaderboardPanel } from "./LeaderboardPanel";
 import { PredictionsPanel } from "./PredictionsPanel";
 import { SimulatePanel } from "./SimulatePanel";
-import { SummaryPanel } from "./SummaryPanel";
+import { AskFab } from "./match/AskFab";
+import { CommentaryTab } from "./match/CommentaryTab";
+import { ScoreHeader } from "./match/ScoreHeader";
+import { ScorecardTab } from "./match/ScorecardTab";
+import { SummaryTab } from "./match/SummaryTab";
+import { Tabs } from "./ui/Tabs";
 import { Spinner } from "./ui/Spinner";
 
 type ApiBall = Ball & { type: "ball"; matchId: string };
@@ -24,7 +29,13 @@ interface Snapshot {
   lastSeq: number;
 }
 
-const FEED_SIZE = 30;
+type TabKey = "summary" | "scorecard" | "commentary";
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "summary", label: "Summary" },
+  { key: "scorecard", label: "Scorecard" },
+  { key: "commentary", label: "Commentary" },
+];
+const isTab = (v: string): v is TabKey => TABS.some((t) => t.key === v);
 const NOTICE_MS = 4000; // how long the "back online" message stays
 const CHAT_KEPT = 100; // messages kept on screen
 
@@ -45,6 +56,7 @@ export function MatchCentre({ id }: { id: string }) {
   const [boardError, setBoardError] = useState<string | null>(null);
   const [boardVersion, setBoardVersion] = useState(0); // bumps whenever new standings arrive
   const [chat, setChat] = useState<ChatMessage[] | null>(null);
+  const [tab, setTab] = useState<TabKey>("summary");
   const online = useOnline();
   const connection = useRef<LiveMatchConnection | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -105,6 +117,22 @@ export function MatchCentre({ id }: { id: string }) {
       connection.current = null;
     };
   }, [id, attempt]);
+
+  // The open tab lives in the address (#scorecard), so a refresh or a shared link keeps it.
+  useEffect(() => {
+    const fromHash = () => {
+      const h = window.location.hash.slice(1);
+      if (isTab(h)) setTab(h);
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, []);
+
+  function chooseTab(key: TabKey) {
+    setTab(key);
+    history.replaceState(null, "", `#${key}`);
+  }
 
   // The leaderboard: loaded once, then kept fresh by "leaderboard" messages on the live line.
   useEffect(() => {
@@ -180,148 +208,84 @@ export function MatchCentre({ id }: { id: string }) {
 
   const { match, balls } = data;
   const sb = computeScoreboard(match, balls);
+  const { first } = gameOf(sb.innings);
+  const gameBalls = balls.filter((b) => b.innings >= first); // only the game being played
+  const card = buildScorecard(match, gameBalls);
   const inningsBalls = balls.filter((b) => b.innings === sb.innings);
   const lastBall = inningsBalls.at(-1);
-  const thisOver = lastBall ? inningsBalls.filter((b) => b.over === lastBall.over) : [];
-  const feed = inningsBalls.slice(-FEED_SIZE).reverse();
+  const thisOver = lastBall && !sb.finished ? inningsBalls.filter((b) => b.over === lastBall.over) : [];
 
   return (
-    <>
-      {!online && (
-        <p className="alert" role="status">
-          You are offline. Showing the last saved scorecard; it updates by itself when you are back online.
-        </p>
-      )}
-      {online && status === "reconnecting" && (
-        <p className="alert" role="status">
-          Connection lost. Reconnecting… we will fill in every ball you missed.
-        </p>
-      )}
-      {caughtUp !== null && status === "live" && (
-        <p className="notice" role="status">
-          Back online. Filled in {caughtUp} missed {caughtUp === 1 ? "ball" : "balls"}.
-        </p>
-      )}
-
-      <section className="card" aria-labelledby="score-heading">
-        <div className="match-head">
-          <h1 id="score-heading">
-            {match.teamA} vs {match.teamB}
-          </h1>
-          <span className="badges">
-            <span className={`badge ${online && status === "live" ? "badge-ok" : "badge-wait"}`}>
-              {!online ? "Offline" : status === "live" ? "Connected" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
-            </span>
-            <span className={`badge ${match.status === "live" ? "badge-live" : "badge-fan"}`}>{match.status}</span>
-          </span>
-        </div>
-
-        {sb.previous && (
-          <p className="muted small">
-            {sb.previous.team}: {sb.previous.runs}/{sb.previous.wickets} ({sb.previous.overs} ov)
+    <div className="match-page">
+      <div aria-live="polite">
+        {!online && (
+          <p className="alert" role="status">
+            You are offline. Showing the last saved scorecard; it updates by itself when you are back online.
           </p>
         )}
-
-        {balls.length === 0 ? (
-          <p className="muted">Waiting for the first ball…</p>
-        ) : (
-          <>
-            <p className="score">
-              <span className="team">{sb.battingTeam}</span> {sb.runs}/{sb.wickets}
-              <span className="overs"> ({sb.overs} ov)</span>
-            </p>
-            <p className="muted">
-              Run rate <strong>{sb.runRate.toFixed(2)}</strong>
-              {sb.target !== null && (
-                <>
-                  {" · "}
-                  {sb.runsNeeded === 0 ? (
-                    <strong>Target reached</strong>
-                  ) : (
-                    <>
-                      Need <strong>{sb.runsNeeded}</strong> from <strong>{sb.ballsRemaining}</strong> balls
-                      {sb.requiredRate !== null && <> (required {sb.requiredRate.toFixed(2)})</>}
-                    </>
-                  )}
-                </>
-              )}
-            </p>
-            {sb.finished ? (
-              <p className="notice">Innings complete. The next one starts in a moment.</p>
-            ) : (
-              <p className="small">
-                <strong>{sb.striker}*</strong>, {sb.nonStriker} · bowling: {sb.bowler}
-              </p>
-            )}
-          </>
+        {online && status === "reconnecting" && (
+          <p className="alert" role="status">
+            Connection lost. Reconnecting… we will fill in every ball you missed.
+          </p>
         )}
-      </section>
-
-      {lastBall && (
-        <section className="card" aria-labelledby="over-heading">
-          <h2 id="over-heading">This over (over {lastBall.over + 1})</h2>
-          <ol className="chips" aria-label="Balls this over">
-            {thisOver.map((b) => (
-              <li key={b.seq} className={`chip ${chipClass(b)}`}>
-                <span aria-hidden="true">{ballLabel(b)}</span>
-                <span className="sr-only">{ballSpoken(b)}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
-      <LeaderboardPanel entries={leaderboard} error={boardError} />
-
-      <section className="card" aria-labelledby="feed-heading">
-        <h2 id="feed-heading">Ball by ball</h2>
-        {feed.length === 0 ? (
-          <p className="muted">No balls yet. They will appear here the moment they are bowled.</p>
-        ) : (
-          <ul className="feed">
-            {feed.map((b) => (
-              <li key={b.seq}>
-                <span className="ball-no">
-                  {b.over}.{b.ballInOver}
-                </span>
-                <span className={`chip ${chipClass(b)}`}>
-                  <span aria-hidden="true">{ballLabel(b)}</span>
-                  <span className="sr-only">{ballSpoken(b)}</span>
-                </span>
-                <span>
-                  {b.bowler} to {b.batsman}
-                  {b.isWicket && b.wicketKind ? `, OUT (${b.wicketKind})` : ""}
-                  {b.commentary && <span className="commentary">{b.commentary}</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
+        {caughtUp !== null && status === "live" && (
+          <p className="notice" role="status">
+            Back online. Filled in {caughtUp} missed {caughtUp === 1 ? "ball" : "balls"}.
+          </p>
         )}
-      </section>
+      </div>
 
-      <SummaryPanel matchId={match.id} refreshKey={`${sb.innings}:${sb.finished}`} />
-      <AskBox matchId={match.id} />
-
-      <ChatPanel
-        matchId={match.id}
-        messages={chat}
-        onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
+      <ScoreHeader
+        match={match}
+        status={match.status}
+        online={online}
+        liveStatus={status}
+        sb={sb}
+        card={card}
+        thisOver={thisOver}
+        hasBalls={gameBalls.length > 0}
       />
 
-      <SimulatePanel
-        matchId={match.id}
-        onBowled={showBowled}
-        onDrop={(ms) => connection.current?.dropFor(ms)}
-      />
-    </>
+      <div className="match-layout">
+        <div className="match-main">
+          <div className="tabs-bar">
+            <Tabs tabs={TABS} active={tab} onChange={chooseTab} idPrefix="match" label="Match views" />
+          </div>
+          {TABS.map((t) => (
+            <div
+              key={t.key}
+              role="tabpanel"
+              id={`match-panel-${t.key}`}
+              aria-labelledby={`match-tab-${t.key}`}
+              hidden={t.key !== tab}
+              tabIndex={0}
+              className="tab-panel"
+            >
+              {t.key === tab &&
+                (t.key === "summary" ? (
+                  <SummaryTab match={match} balls={gameBalls} sb={sb} card={card} />
+                ) : t.key === "scorecard" ? (
+                  <ScorecardTab card={card} />
+                ) : (
+                  <CommentaryTab balls={gameBalls} card={card} currentInnings={sb.innings} />
+                ))}
+            </div>
+          ))}
+        </div>
+
+        <aside className="match-side" aria-label="Play along">
+          <PredictionsPanel match={match} balls={balls} refreshKey={boardVersion} />
+          <LeaderboardPanel entries={leaderboard} error={boardError} />
+          <ChatPanel
+            matchId={match.id}
+            messages={chat}
+            onSent={(message) => setChat((list) => mergeChat(list ?? [], [message]))}
+          />
+          <SimulatePanel matchId={match.id} onBowled={showBowled} onDrop={(ms) => connection.current?.dropFor(ms)} />
+        </aside>
+      </div>
+
+      <AskFab matchId={match.id} />
+    </div>
   );
-}
-
-function chipClass(b: Ball): string {
-  if (b.isWicket) return "chip-wicket";
-  if (b.runs === 6) return "chip-six";
-  if (b.runs === 4) return "chip-four";
-  if (b.extraType) return "chip-extra";
-  return "";
 }
